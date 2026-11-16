@@ -12,6 +12,43 @@ ARGONNE="$(dirname "$SCRIPT_DIR")"
 SRC="$ARGONNE/QoZ"
 DST="$ARGONNE/QoZ-hybrid"
 
+# ═════════════════════════════════════════════════════════════════════════════
+# Patch -1 — upstream QoZ build fix for GCC >= 13 (applied to SRC, before the
+# copy, so that BOTH plain QoZ and QoZ-hybrid get it).
+#
+# QoZ/utils/Config.hpp uses uint8_t and std::array<float,3> but includes
+# neither <cstdint> nor <array>. GCC 13 no longer pulls <cstdint> in
+# transitively via other standard headers, so struct Interp_Meta's members
+# fail to declare. The visible symptom is a confusing cascade far from the
+# cause, e.g. in SZInterpolationCompressor.hpp (N=4 instantiation):
+#     error: 'uint8_t' does not name a type
+#     error: 'struct QoZ::Interp_Meta' has no member named 'interpAlgo'
+#     error: could not convert '{<expression error>}' ... to std::vector<unsigned char>
+# Harmless on older GCC, so it is applied unconditionally.
+# ═════════════════════════════════════════════════════════════════════════════
+echo "==> Patching Config.hpp for GCC>=13 (<cstdint>/<array>) in QoZ source …"
+python3 - "$SRC/include/QoZ/utils/Config.hpp" <<'PYEOF'
+import sys
+path = sys.argv[1]
+src  = open(path).read()
+
+anchor = "#include <numeric>\n"
+added  = []
+for header in ("<cstdint>", "<array>"):
+    inc = "#include %s\n" % header
+    if inc in src:
+        continue
+    added.append(header)
+    src = src.replace(anchor, anchor + inc, 1)
+    anchor = inc
+
+if not added:
+    print("  already patched — skipping")
+else:
+    open(path, 'w').write(src)
+    print("  added: %s" % ", ".join(added))
+PYEOF
+
 echo "==> Copying QoZ → QoZ-hybrid …"
 rm -rf "$DST"
 cp -r "$SRC" "$DST"
