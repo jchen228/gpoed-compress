@@ -1,0 +1,96 @@
+[
+  {
+    "cr": 15.352852692564129,
+    "psnr": 88.21229938601292,
+    "max_err": 1.0,
+    "eb_abs": 1.0,
+    "bound_ok": true,
+    "cmp_bytes": 139875220,
+    "comp_time": 17.92702341079712,
+    "decomp_time": 10.797945976257324,
+    "method": "plain",
+    "eb_abs_requested": 1.0,
+    "eb_rel": 6.730380939561179e-05,
+    "shape": [
+      128,
+      2048,
+      2048
+    ],
+    "kind": "ge5",
+    "start": 688,
+    "nframes": 128
+  },
+  {
+    "cr": 15.354791756835791,
+    "psnr": 88.21227652286713,
+    "max_err": 1.0,
+    "eb_abs": 1.0,
+    "bound_ok": true,
+    "cmp_bytes": 139857556,
+    "comp_time": 474.50419545173645,
+    "decomp_time": 17.167057991027832,
+    "n_coarse": 2048,
+    "n_anchors": 204,
+    "max_step": 64,
+    "header_bytes": 15664,
+    "qoz_bytes": 139841888,
+    "method": "hybrid",
+    "eb_abs_requested": 1.0,
+    "eb_rel": 6.730380939561179e-05,
+    "shape": [
+      128,
+      2048,
+      2048
+    ],
+    "kind": "ge5",
+    "start": 688,
+    "nframes": 128
+  },
+  {
+    "cr": 707.6239267347463,
+    "psnr": 77.72523492683911,
+    "max_err": 8.0,
+    "eb_abs": 8.0,
+    "bound_ok": true,
+    "cmp_bytes": 3034781,
+    "comp_time": 14.31849479675293,
+    "decomp_time": 8.415432453155518,
+    "method": "plain",
+    "eb_abs_requested": 8.0,
+    "eb_rel": 0.0005384304751648943,
+    "shape": [
+      128,
+      2048,
+      2048
+    ],
+    "kind": "ge5",
+    "start": 688,
+    "nframes": 128
+  },
+  {
+    "cr": 848.9245350743897,
+    "psnr": 78.29914688877483,
+    "max_err": 7.999999046325684,
+    "eb_abs": 8.0,
+    "bound_ok": true,
+    "cmp_bytes": 2529652,
+    "comp_time": 340.99017000198364,
+    "decomp_time": 11.52866530418396,
+    "n_coarse": 2048,
+    "n_anchors": 204,
+    "max_step": 64,
+    "header_bytes": 10025,
+    "qoz_bytes": 2519623,
+    "method": "hybrid",
+    "eb_abs_requested": 8.0,
+    "eb_rel": 0.0005384304751648943,
+    "shape": [
+      128,
+      2048,
+      2048
+    ],
+    "kind": "ge5",
+    "start": 688,
+    "nframes": 128
+  }
+]

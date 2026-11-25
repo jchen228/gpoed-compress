@@ -1,0 +1,49 @@
+[
+  {
+    "cr": 13.388458966975424,
+    "psnr": 88.53356138600358,
+    "max_err": 1.0,
+    "eb_abs": 1.0,
+    "bound_ok": true,
+    "cmp_bytes": 20049765,
+    "comp_time": 1.902242660522461,
+    "decomp_time": 0.9460091590881348,
+    "method": "plain",
+    "eb_abs_requested": 1.0,
+    "eb_rel": 6.644959797993223e-05,
+    "shape": [
+      16,
+      2048,
+      2048
+    ],
+    "kind": "ge5",
+    "start": 688,
+    "nframes": 16
+  },
+  {
+    "cr": 13.388647278336304,
+    "psnr": 88.53347351837941,
+    "max_err": 1.0,
+    "eb_abs": 1.0,
+    "bound_ok": true,
+    "cmp_bytes": 20049483,
+    "comp_time": 5.41495680809021,
+    "decomp_time": 1.6925084590911865,
+    "n_coarse": 256,
+    "n_anchors": 25,
+    "max_step": 128,
+    "header_bytes": 1878,
+    "qoz_bytes": 20047601,
+    "method": "hybrid",
+    "eb_abs_requested": 1.0,
+    "eb_rel": 6.644959797993223e-05,
+    "shape": [
+      16,
+      2048,
+      2048
+    ],
+    "kind": "ge5",
+    "start": 688,
+    "nframes": 16
+  }
+]

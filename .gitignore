@@ -49,3 +49,12 @@ SassyPresentation.pdf
 chen.jessie.pdf
 compress_to_impress.pdf
 slides_*.pdf
+
+# QoZ source + build trees created by patch_qoz_hybrid.sh (~100 MB, regenerable)
+/QoZ/
+/QoZ-hybrid/
+
+# hedm_ff_study: deliberate exceptions to the repo-wide *.png / *.tex rules
+# above — these are the figures and deck that the study's write-ups cite.
+!hedm_ff_study/plots/*.png
+!hedm_ff_study/slides/*.tex

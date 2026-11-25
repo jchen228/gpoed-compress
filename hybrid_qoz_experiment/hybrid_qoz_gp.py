@@ -31,6 +31,7 @@ Why this works:
 """
 
 import numpy as np
+import os
 import struct
 import zlib
 import tempfile
@@ -186,11 +187,78 @@ def get_level1_grid(dims: tuple, max_step: int):
 
 # ─────────────────────────────────────────────────────────────
 # GP hyperparameter fitting
+#
+# fit_gp_hps is 98-100 % of the GP pre-pass cost (rp_cholesky_select and
+# gp_predict_mean are <2 % even at n_coarse=8192), so it is the only part
+# worth accelerating.
+#
+# Two independent speedups, both enabled by backend='jax':
+#   1. Analytic gradients. scipy's L-BFGS-B is called without `jac`, so it
+#      forward-differences 4 hyperparameters => 5 NLL evaluations per
+#      iteration instead of 1.
+#   2. GPU. The NLL is a Cholesky of an n x n matrix; on an H200 that is
+#      latency-bound up to n~2000 while the CPU cost grows as n^3.
+#
+# Measured per L-BFGS iteration (H200, float64):
+#   n= 256   14.9 ms -> 0.94 ms   (16x)
+#   n= 512   82.3 ms -> 1.54 ms   (53x)
+#   n=2000 3006   ms -> 4.53 ms  (663x)
+#
+# The JAX gradient is verified against a complex-step derivative to
+# ~1e-13 relative (see scripts/gradcheck_complex.py).
 # ─────────────────────────────────────────────────────────────
 
+_JAX_CACHE = {}
+
+
+def _jax_value_and_grad():
+    """Lazily build the jitted NLL value+grad. float64 is mandatory."""
+    if 'vg' in _JAX_CACHE:
+        return _JAX_CACHE['vg']
+    import jax
+    jax.config.update('jax_enable_x64', True)   # before any tracing
+    import jax.numpy as jnp
+
+    def _nll(log_theta, c, v_n, n2pi):
+        # Mirrors _matern52 EXACTLY. coords are (z, y, x): column 0 is the
+        # slow axis scaled by ls_z; columns 1,2 are y,x scaled by ls_xy.
+        # Getting this ordering wrong silently fits a different kernel.
+        lx, lz, s2, jit = jnp.exp(log_theta)
+        lx = jnp.maximum(lx, 1e-10)
+        lz = jnp.maximum(lz, 1e-10)
+        dz = (c[:, 0:1] - c[None, :, 0].T.reshape(1, -1)) / lz
+        dy = (c[:, 1:2] - c[None, :, 1].T.reshape(1, -1)) / lx
+        dx = (c[:, 2:3] - c[None, :, 2].T.reshape(1, -1)) / lx
+        # +1e-30 keeps d(sqrt)/dx finite on the zero diagonal
+        r = jnp.sqrt(dz ** 2 + dy ** 2 + dx ** 2 + 1e-30)
+        s5r = jnp.sqrt(5.0) * r
+        K = s2 * (1.0 + s5r + 5.0 / 3.0 * r ** 2) * jnp.exp(-s5r)
+        K = K + (jit + 1e-6) * jnp.eye(c.shape[0])
+        L = jnp.linalg.cholesky(K)
+        alp = jax.scipy.linalg.cho_solve((L, True), v_n)
+        logdet = 2.0 * jnp.log(jnp.diag(L)).sum()
+        return 0.5 * (v_n @ alp + logdet + n2pi)
+
+    vg = jax.jit(jax.value_and_grad(_nll))
+    _JAX_CACHE['vg'] = vg
+    _JAX_CACHE['jnp'] = jnp
+    return vg
+
+
+def _resolve_backend(backend):
+    if backend is None:
+        backend = os.environ.get('HYBRID_GP_BACKEND', 'numpy')
+    backend = backend.lower()
+    if backend not in ('numpy', 'jax'):
+        raise ValueError(f"backend must be 'numpy' or 'jax', got {backend!r}")
+    return backend
+
+
 def fit_gp_hps(coords: np.ndarray, values: np.ndarray,
-               n_restarts: int = 3, max_fit_pts: int = 2000):
+               n_restarts: int = 3, max_fit_pts: int = 2000,
+               backend: str = None):
     from scipy.optimize import minimize
+    backend = _resolve_backend(backend)
 
     n = len(values)
     if n > max_fit_pts:
@@ -217,6 +285,26 @@ def fit_gp_hps(coords: np.ndarray, values: np.ndarray,
         logdet = 2.0 * np.log(np.diag(L)).sum()
         return 0.5 * (v_n @ alp + logdet + len(v_n) * np.log(2*np.pi))
 
+    # ── objective: numpy (value only, scipy finite-differences the gradient)
+    #    or jax (value + analytic gradient, so scipy gets jac=True) ─────────
+    if backend == 'jax':
+        vg = _jax_value_and_grad()
+        jnp = _JAX_CACHE['jnp']
+        c_d = jnp.asarray(c)
+        v_d = jnp.asarray(v_n)
+        n2pi = float(len(v_n) * np.log(2 * np.pi))
+
+        def objective(log_theta):
+            f, g = vg(jnp.asarray(log_theta), c_d, v_d, n2pi)
+            f = float(f)
+            if not np.isfinite(f):          # mirrors the LinAlgError guard
+                return 1e15, np.zeros_like(log_theta)
+            return f, np.asarray(g, dtype=np.float64)
+
+        use_jac = True
+    else:
+        objective, use_jac = nll, False
+
     ndim    = c.shape[1]
     lx0     = float(cr[-1]) / 4
     lz0     = float(cr[0])  / 4 if ndim >= 3 else lx0
@@ -225,7 +313,7 @@ def fit_gp_hps(coords: np.ndarray, values: np.ndarray,
         s  = np.random.uniform(0.5, 2.0)
         x0 = np.log([max(s*lx0, 1e-3), max(s*lz0, 1e-3), v_std**2, 1e-4])
         try:
-            r = minimize(nll, x0, method='L-BFGS-B',
+            r = minimize(objective, x0, method='L-BFGS-B', jac=use_jac,
                          bounds=[(-3, 15)]*4,
                          options={'maxiter': 300, 'ftol': 1e-10})
             if r.fun < best:
@@ -276,8 +364,15 @@ def rp_cholesky_select(coords: np.ndarray, ls_xy: float, ls_z: float,
             G[j] = k_col / max(residual[idx], 1e-15)**0.5
         else:
             gp   = G[:j, idx]
-            sch  = max(residual[idx] - np.dot(gp, gp), 1e-15)
-            G[j] = (k_col - G[:j].T @ gp) / sch**0.5
+            g    = k_col - G[:j].T @ gp
+            # Scale by the Schur-complement diagonal at the pivot, i.e. g[idx].
+            # NOTE: do NOT use `residual[idx] - dot(gp, gp)` here -- `residual`
+            # is already the Schur diagonal (it is updated as residual -= G[j]**2
+            # below), so that subtracts dot(gp, gp) a second time. Once
+            # dot(gp, gp) > sig2/2 the scale goes negative, clamps to 1e-15, and
+            # dividing by sqrt(1e-15) blows G up until float64 overflows.
+            sch  = max(g[idx], 1e-15)
+            G[j] = g / sch**0.5
         # Clip G[j] before squaring to prevent float64 overflow → NaN residuals
         np.clip(G[j], -1e154, 1e154, out=G[j])
         residual = np.maximum(0.0, residual - G[j]**2)
@@ -557,6 +652,11 @@ class HybridQoZGP:
         # 6. Call QoZ-hybrid  (build_grid skipped by --l0-precomputed patch)
         n_gp_lvls    = 1 + len(per_level_bins)   # L0 + any extra levels
         gp_lvl_flags = ['--gp-levels', str(n_gp_lvls)] if n_gp_lvls >= 2 else []
+        # Everything above this point is the GP pre-pass (HP fit, anchor
+        # selection, posterior mean, l0 assembly); everything below is QoZ
+        # plus file I/O. Split them so the two can be reported separately.
+        t_gp = time.time() - t0
+        t_qoz0 = time.time()
         with tempfile.TemporaryDirectory(dir=tmp_dir) as tmpd:
             tmpd  = Path(tmpd)
             f_in  = tmpd / 'vol.f32'
@@ -589,6 +689,7 @@ class HybridQoZGP:
         Path(out_path).write_bytes(out_bytes)
 
         t_comp   = time.time() - t0
+        t_qoz    = time.time() - t_qoz0
         n_bytes  = len(out_bytes)
         bit_rate = n_bytes * 8 / N
         cr       = (N * 4) / n_bytes
@@ -597,10 +698,12 @@ class HybridQoZGP:
 
         print(f'    [compress] eb_rel={eb_rel:.1e}  CR={cr:.1f}×  '
               f'bpv={bit_rate:.3f}  anchors={len(anc_local)}/{n_coarse}  '
-              f'hdr={hdr_kb:.1f}KB  qoz={qoz_kb:.1f}KB  t={t_comp:.1f}s')
+              f'hdr={hdr_kb:.1f}KB  qoz={qoz_kb:.1f}KB  '
+              f't={t_comp:.1f}s (GP {t_gp:.1f}s + QoZ {t_qoz:.1f}s)')
 
         return dict(eb_rel=eb_rel, eb_abs=eb_abs, bit_rate=bit_rate, cr=cr,
-                    comp_time=t_comp, n_coarse=n_coarse,
+                    comp_time=t_comp, gp_time=t_gp, qoz_time=t_qoz,
+                    backend=_resolve_backend(None), n_coarse=n_coarse,
                     n_anchors=int(len(anc_local)), max_step=ms,
                     ls_xy=ls_xy, ls_z=ls_z, sig2=sig2,
                     cmp_bytes=n_bytes, header_bytes=hlen, qoz_bytes=len(qoz_payload))
@@ -637,12 +740,17 @@ class HybridQoZGP:
         anchor_vals_sorted = np.array([gidx_to_val[int(flat_idx[i])]
                                        for i in anc_local], dtype=np.float32)
 
+        t_hdr = time.time() - t0
+
         # Build l0 array: anchors exact + non-anchors from header (quantized) or GP fallback
+        t_l0_0 = time.time()
         dummy = np.zeros(dims, dtype=np.float32)
         l0_arr = _build_l0_array(dims, flat_idx, coords,
                                  anc_local, anchor_vals_sorted,
                                  non_local, ls_xy, ls_z, sig2,
                                  dummy, non_anc_quantized)
+        t_l0 = time.time() - t_l0_0
+        t_lvl_0 = time.time()
 
         # Approach B: reconstruct per-level GP points from zlib-compressed bins.
         # Indices recomputed deterministically; GP prediction identical to compress
@@ -672,6 +780,9 @@ class HybridQoZGP:
             cond_coords = np.vstack([cond_coords, lv_coords])
             cond_vals   = np.concatenate([cond_vals, lv_recon.astype(np.float64)])
 
+        t_lvl = time.time() - t_lvl_0
+        t_qoz_0 = time.time()
+
         n_gp_lvls    = 1 + len(per_level_bins)
         gp_lvl_flags = ['--gp-levels', str(n_gp_lvls)] if n_gp_lvls >= 2 else []
 
@@ -698,4 +809,16 @@ class HybridQoZGP:
 
             dec = np.fromfile(f_dec, dtype=np.float32).reshape(dims)
 
-        return dec, time.time() - t0
+        t_qoz = time.time() - t_qoz_0
+        t_tot = time.time() - t0
+        # Phase breakdown, stashed for callers (the return signature is fixed).
+        #   header : parse + decode the hybrid header
+        #   l0     : full-volume l0 assembly (allocates/fills a whole volume)
+        #   levels : GP prediction of level-1 midpoints + l0_arr.copy() per level
+        #   qoz    : write l0 (1 GiB), run QoZ, read back
+        self.last_decompress_timing = dict(
+            header=t_hdr, l0=t_l0, levels=t_lvl, qoz=t_qoz, total=t_tot)
+        print(f'    [decompress] t={t_tot:.1f}s  (header {t_hdr:.2f}s + '
+              f'l0 {t_l0:.2f}s + levels {t_lvl:.2f}s + QoZ/IO {t_qoz:.2f}s)',
+              flush=True)
+        return dec, t_tot

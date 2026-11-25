@@ -1,0 +1,826 @@
+% ============================================================
+%  Hybrid-QoZ (GP) vs plain QoZ on MIDAS FF-HEDM data
+%  Compile: pdflatex hybrid_qoz_hedm.tex   (run twice)
+%  Requires: beamer-theme-metropolis, booktabs
+%  Style follows gpoed-compress/slides/gp_hybrid_summary_slides.tex
+% ============================================================
+\documentclass[aspectratio=169, 10pt]{beamer}
+
+\usetheme{metropolis}
+
+\usepackage{booktabs}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[protrusion=true, expansion=false]{microtype}
+\usepackage[T1]{fontenc}
+\setlength{\emergencystretch}{2em}
+
+\graphicspath{{../plots/}{./}}
+
+% ── colour palette (matching the existing decks) ────────────
+\definecolor{cnavy}{HTML}{0D2137}
+\definecolor{cteal}{HTML}{1A6B8A}
+\definecolor{cmint}{HTML}{02C39A}
+\definecolor{cice}{HTML}{E4F2F8}
+\definecolor{cdgray}{HTML}{2E4057}
+\definecolor{camber}{HTML}{F0A500}
+\definecolor{cmuted}{HTML}{5A7385}
+\definecolor{cred}{HTML}{E05C5C}
+
+\setbeamercolor{normal text}{fg=cnavy, bg=white}
+\setbeamercolor{frametitle}{bg=cnavy, fg=white}
+\setbeamercolor{title separator}{fg=cmint}
+\setbeamercolor{progress bar}{fg=cmint, bg=cice}
+\setbeamercolor{alerted text}{fg=cmint}
+\setbeamercolor{block title}{bg=cice, fg=cnavy}
+
+\newcommand{\win}{\textcolor{cmint}{\textbf{win}}}
+\newcommand{\lose}{\textcolor{cred}{loses}}
+\newcommand{\trade}{\textcolor{camber}{trade}}
+\newcommand{\gd}[1]{\textcolor{cmint}{\textbf{#1}}}
+\newcommand{\bd}[1]{\textcolor{cred}{#1}}
+
+\title{Hybrid-QoZ (GP) vs plain QoZ}
+\subtitle{Far-field HEDM detector data --- preliminary}
+\date{19 November 2026}
+\author{\small kkt \textperiodcentered\ \texttt{park\_ss\_ff\_270MPa}}
+
+\begin{document}
+
+\maketitle
+
+% ============================================================
+\begin{frame}{Summary}
+\begin{columns}[T]
+\begin{column}{0.52\textwidth}
+\textbf{What was tested}
+\begin{itemize}\itemsep2pt
+  \item Real FF-HEDM frames: $64\times2048\times2048$ chunk (1\,GiB) of a
+        1441-frame, 12\,GB GE5 file
+  \item 7 absolute bounds: 0.5--32 detector counts
+  \item 3 arms: raw / dark-subtracted / dark + \texttt{max\_step=32}
+  \item \textbf{42 runs}, plain vs hybrid
+\end{itemize}
+\end{column}
+\begin{column}{0.46\textwidth}
+\textbf{What we found}
+\begin{itemize}\itemsep2pt
+  \item \gd{Error bound respected 42/42}
+  \item The hybrid helps \alert{only} on dark-subtracted data
+        ($\sim$7--8\,\% CR, better PSNR)
+  \item Dark subtraction itself is the \alert{dominant} effect
+        (6.5$\times$, vs the hybrid's 7--8\,\%)
+  \item 3 software defects found and fixed
+\end{itemize}
+\end{column}
+\end{columns}
+
+\vspace{2pt}
+\begin{alertblock}{Not yet answered}
+No MIDAS reconstruction has been run. Nothing here shows that \emph{grains}
+survive compression --- only that the bits do.
+\end{alertblock}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Three defects found (independent of the science result)}
+\begin{table}\small
+\begin{tabular}{@{}p{3.1cm}p{5.0cm}p{4.3cm}@{}}
+\toprule
+\textbf{Defect} & \textbf{Effect} & \textbf{Fix} \\
+\midrule
+\texttt{Config.hpp} missing \texttt{<cstdint>}, \texttt{<array>}
+  & Build fails on GCC\,$\geq$\,13; 573 cascading errors far from the cause
+  & 2 includes, folded into \texttt{patch\_qoz\_hybrid.sh} (pushed) \\[4pt]
+No BLAS thread pinning in the GP
+  & 192 threads on $512\times512$ matrices: \bd{$>$780\,s vs 19.6\,s} single-threaded
+  & Pin threads before importing NumPy \\[4pt]
+\texttt{rp\_cholesky\_select} subtracts \texttt{dot(gp,gp)} twice
+  & float64 overflow $\rightarrow$ residual collapses $\rightarrow$ anchor choice
+    \bd{worse than random}
+  & Scale by the Schur diagonal at the pivot \\[4pt]
+JAX port used wrong coord convention \textit{(introduced here)}
+  & coords are $(z,y,x)$; swapping fits a \emph{different} kernel --- HPs off
+    60\,\%
+  & Caught by checking NLL against NumPy before trusting the fit \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\vspace{2pt}
+{\small The third matters most: the GP was conditioned on an anchor set no
+better than noise. Pinned by 4 regression tests that fail on the old code.}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Rate--distortion: the like-for-like comparison}
+\begin{center}
+\includegraphics[width=0.99\textwidth,height=0.63\textheight,keepaspectratio]{ge5_rate_distortion_slide.png}
+\end{center}
+\vspace{-6pt}
+{\small CR at a \emph{fixed bound} is not apples-to-apples when the methods land at
+different distortion. On both dark-subtracted panels the hybrid curve sits above
+\emph{and} left of plain.}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Does the hybrid beat plain QoZ?}
+\begin{center}
+\includegraphics[width=0.90\textwidth,height=0.62\textheight,keepaspectratio]{ge5_delta_slide.png}
+\end{center}
+\vspace{-8pt}
+{\small The $+$53\,\% spike at 8 counts appears in \emph{all three} arms
+($+$46/$+$53/$+$48\,\%) --- a quantisation threshold in plain QoZ, not a property of
+the hybrid. \alert{Not the headline.}}
+\end{frame}
+
+% ============================================================
+\begin{frame}{When does the hybrid actually win?}
+\begin{table}\small
+\setlength{\tabcolsep}{7pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+\textbf{arm} & \textbf{0.5} & \textbf{1} & \textbf{2} & \textbf{4} & \textbf{8}
+  & \textbf{16} & \textbf{32} \\
+\midrule
+raw, auto          & parity & parity & parity & \trade & \trade & \lose & \lose \\
+dark, auto         & \trade & parity & parity & \win & \win & \win & \win \\
+dark, \texttt{ms32}& \trade & parity & parity & \win & \win & \win & \lose \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize \win{} = higher CR \emph{and} higher PSNR \quad\textperiodcentered\quad
+\trade{} = higher CR, lower PSNR \quad\textperiodcentered\quad
+parity = within $\pm0.5$\,\% CR \quad\textperiodcentered\quad
+columns are the absolute bound in detector counts}
+
+\vspace{8pt}
+\begin{block}{The cleanest statement of the result}
+\textbf{The hybrid only helps on dark-subtracted data.} On raw frames it either
+trades quality for ratio or loses outright. Dark subtraction is a
+\emph{precondition} for the method, not optional preprocessing.
+\end{block}
+
+\vspace{4pt}
+{\small Gains are confined to \textbf{4--32 counts}. At 0.5--2 counts --- the regime
+plausibly needed for reliable peak finding --- the two are indistinguishable.}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Dark-subtracted results in full}
+\begin{table}\small
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+\textbf{eb} & \textbf{\% of} & \textbf{CR plain} & \textbf{CR hybrid} & $\Delta$\textbf{CR}
+  & \textbf{PSNR plain} & \textbf{PSNR hybrid} & $\Delta$\textbf{PSNR} \\
+\textbf{(counts)} & \textbf{range} & & & & & & \\
+\midrule
+0.5 & 0.0034\,\% &   10.20 &   10.29 & $+$1.0\,\%       & 94.52 & 94.44 & $-$0.09 \\
+1   & 0.0068\,\% &   15.31 &   15.31 & $+$0.0\,\%       & 88.13 & 88.13 & $+$0.00 \\
+2   & 0.0136\,\% &   24.34 &   24.34 & $+$0.0\,\%       & 82.40 & 82.40 & $+$0.00 \\
+4   & 0.0272\,\% &   76.46 &   81.88 & \gd{$+$7.1\,\%}  & 78.28 & \gd{78.46} & $+$0.18 \\
+8   & 0.0543\,\% &  789.02 & 1208.96 & \gd{$+$53.2\,\%} & 77.37 & \gd{78.28} & $+$0.91 \\
+16  & 0.1087\,\% & 1593.77 & 1725.98 & \gd{$+$8.3\,\%}  & 77.08 & \gd{78.07} & $+$0.99 \\
+32  & 0.2174\,\% & 2698.60 & 2894.14 & \gd{$+$7.2\,\%}  & 76.35 & \gd{77.73} & $+$1.37 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\vspace{4pt}
+{\scriptsize \textbf{\% of range} = bound as a fraction of the chunk range (14722 counts) --- the
+\texttt{eb\_rel} the API takes. Less informative here: 32 counts is 0.22\,\% of the range but
+\alert{6$\times$ the noise floor} ($\sigma\!\approx\!5$), and the noise floor is what governs peak detection.}
+
+\vspace{3pt}
+{\small Dark subtraction alone lifts \emph{plain} QoZ
+121$\times\!\rightarrow\!$789$\times$ at 8 counts --- a 6.5$\times$ gain dwarfing
+the hybrid's 7--8\,\%. \texttt{max\_step=32} costs \bd{183--423\,s vs 9--13\,s}
+for no consistent gain: \textbf{use auto}.}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Timing --- per 1\,GiB chunk ($64\times2048\times2048$)}
+\begin{columns}[T]
+\begin{column}{0.46\textwidth}
+\begin{table}\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & \textbf{compress} & \textbf{decompress} \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{dark-subtracted, auto \texttt{max\_step}}}\\
+plain QoZ   & 8.3\,s  & 5.0\,s \\
+hybrid      & \gd{11.4\,s} & \gd{6.5\,s} \\
+\textit{overhead} & \textit{1.4$\times$} & \textit{1.3$\times$} \\[4pt]
+\multicolumn{3}{@{}l}{\textit{dark-subtracted, \texttt{max\_step}=32}}\\
+plain QoZ   & 8.6\,s & 5.8\,s \\
+hybrid      & \bd{272\,s} & \bd{51\,s} \\
+\textit{overhead} & \bd{\textit{31.8$\times$}} & \bd{\textit{8.8$\times$}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize Median over 7 bounds. 8 cores,
+\texttt{OMP\_NUM\_THREADS=1}. Peak RSS $\approx$ 9\,GB.}
+\end{column}
+\begin{column}{0.52\textwidth}
+\textbf{What drives the cost}
+\begin{itemize}\itemsep3pt
+  \item QoZ itself is $\sim$8\,s/GiB, near-constant in the bound
+  \item The hybrid adds a \alert{fixed} GP cost: $\sim$3\,s at 256 coarse points
+  \item At \texttt{max\_step}=32 (8192 points) the $O(n^3)$ GP dominates
+  \item BLAS \alert{must} be 1 thread --- unpinned, \bd{$>$780\,s} vs 19.6\,s
+\end{itemize}
+\end{column}
+\end{columns}
+
+\vspace{3pt}
+{\small \textbf{Full scan} (1441 frames $\approx$ 23 chunks of 64):
+$\sim$\textbf{4\,min} plain, $\sim$\textbf{5\,min} hybrid with auto
+\texttt{max\_step} --- versus $\sim$\textbf{1.7\,h} with \texttt{max\_step}=32.}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Second dataset: SDRBench Miranda --- the hybrid does \emph{not} win}
+\begin{columns}[T]
+\begin{column}{0.58\textwidth}
+\begin{table}\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{eb\_rel} & \textbf{CR pl} & \textbf{CR hy} & $\Delta$\textbf{CR}
+  & $\Delta$\textbf{PSNR} & \textbf{verdict} \\
+\midrule
+1e-4 &  44.75 &  45.97 & $+$2.7\,\% & \bd{$-$1.84} & \trade \\
+5e-4 & 104.00 &  93.69 & \bd{$-$9.9\,\%} & \bd{$-$1.40} & \lose \\
+1e-3 & 153.88 & 158.31 & $+$2.9\,\% & \bd{$-$1.55} & \trade \\
+5e-3 & 449.15 & 427.46 & \bd{$-$4.8\,\%} & \bd{$-$1.52} & \lose \\
+1e-2 & 702.91 & 686.54 & \bd{$-$2.3\,\%} & \bd{$-$2.51} & \lose \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize Miranda \texttt{density}, $256\times384\times384$, float64$\rightarrow$float32
+(cast error $6\times10^{-6}$\,\% of range). 10/10 respected the bound.}
+\end{column}
+\begin{column}{0.40\textwidth}
+\textbf{Why this matters}
+\begin{itemize}\itemsep2pt
+  \item PSNR \alert{1.4--2.5\,dB worse} throughout; CR lower in 3 of 5
+  \item Opposite of the dark-subtracted HEDM result
+  \item Miranda is smooth data --- a GP's home turf
+\end{itemize}
+
+\vspace{4pt}
+\textbf{Caveats}
+\begin{itemize}\itemsep2pt
+  \item $256^3$-class Miranda, not the $3072^3$ blocks
+  \item Only \textbf{144 coarse points, 14 anchors}
+\end{itemize}
+\end{column}
+\end{columns}
+
+\vspace{3pt}
+{\small Benefit is \textbf{strongly data-dependent}: it appears only after dark
+subtraction on sparse-peak detector data.}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Timing across datasets --- compression \emph{and} decompression}
+\begin{table}\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+& & \multicolumn{3}{c}{\textbf{compression}} & \multicolumn{3}{c}{\textbf{decompression}} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+\textbf{dataset} & \textbf{size} & \textbf{plain} & \textbf{hybrid} & \textbf{ovh}
+  & \textbf{plain} & \textbf{hybrid} & \textbf{ovh} \\
+\midrule
+Miranda density        & 151\,MiB  & 0.95\,s & \gd{1.95\,s}  & 2.1$\times$ & 0.58\,s & \gd{0.81\,s}  & 1.4$\times$ \\
+HEDM dark-sub, auto    & 1024\,MiB & 8.30\,s & \gd{11.44\,s} & 1.4$\times$ & 4.97\,s & \gd{6.53\,s}  & 1.3$\times$ \\
+HEDM dark-sub, \texttt{ms32} & 1024\,MiB & 8.56\,s & \bd{272.2\,s} & \bd{31.8$\times$} & 5.76\,s & \bd{51.3\,s} & \bd{8.9$\times$} \\
+\midrule
+\multicolumn{8}{@{}l}{\textit{per GiB}}\\
+Miranda density        &  & 6.47 & \gd{13.20} & & 3.97 & \gd{5.49} & \\
+HEDM dark-sub, auto    &  & 8.30 & \gd{11.44} & & 4.97 & \gd{6.53} & \\
+HEDM dark-sub, \texttt{ms32} &  & 8.56 & \bd{272.2} & & 5.76 & \bd{51.3} & \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize Median over all bounds. 8 cores, \texttt{OMP\_NUM\_THREADS=1}.}
+
+\vspace{1pt}
+\begin{block}{Throughput is dataset-independent; the GP cost is not}
+Plain QoZ runs at 6--9\,s/GiB on both datasets; the hybrid's overhead is a
+\emph{fixed} GP cost set by \texttt{n\_coarse}, not by data size.
+\end{block}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Chunk size: the \texttt{max\_step} heuristic is non-monotonic}
+\begin{columns}[T]
+\begin{column}{0.50\textwidth}
+\begin{table}\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+\textbf{frames} & \textbf{MiB} & \textbf{plain} & \textbf{hybrid}
+  & \textbf{ovh} & \textbf{n\_c} \\
+\midrule
+16  &  256 &  1.81\,s & \gd{2.85\,s}  & 1.6$\times$ & 256 \\
+32  &  512 &  3.46\,s & \gd{5.72\,s}  & 1.6$\times$ & 256 \\
+64  & 1024 &  6.76\,s & \gd{10.43\,s} & 1.5$\times$ & 256 \\
+128 & 2048 & 17.93\,s & \bd{474.5\,s} & \bd{26$\times$} & \bd{2048} \\
+180 & 2880 & 26.24\,s & \gd{42.69\,s} & 1.6$\times$ & 512 \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize HEDM dark-sub, \texttt{eb}=1\,count, auto \texttt{max\_step}.}
+
+\vspace{4pt}
+\begin{table}\footnotesize
+\begin{tabular}{@{}rrr@{}}
+\multicolumn{3}{@{}l}{\textit{what the heuristic picks}}\\
+\toprule
+\textbf{frames} & \textbf{max\_step} & \textbf{n\_coarse} \\
+\midrule
+16--96    & 128 & 256 \\
+\bd{128}  & \bd{64}  & \bd{2048} \\
+160--256  & 128 & 512 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{A pathological case, not a trend}
+\begin{itemize}\itemsep2pt
+  \item Overhead is a flat \textbf{1.5--1.6$\times$} everywhere
+        \alert{except} 128 frames
+  \item There \texttt{\_effective\_max\_step} drops to 64;
+        \texttt{n\_coarse} jumps $256\!\rightarrow\!2048$
+  \item $O(n^3)$ GP: 8$\times$ points $\Rightarrow\sim$26$\times$ wall time
+  \item 180 frames is \emph{fine} again (512 points, 1.6$\times$)
+\end{itemize}
+
+\vspace{3pt}
+\begin{alertblock}{Practical consequence}
+128 is the most natural chunk size to pick, and the one that silently
+costs 26$\times$. Make the heuristic monotonic, or set
+\texttt{max\_step} by hand.
+\end{alertblock}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Accelerating the GP: where the time actually goes}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Profile first} (\texttt{n\_coarse}=8192)
+\begin{table}\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{stage} & \textbf{time} & \textbf{share} \\
+\midrule
+hyperparameter fit     & 187.9\,s & \bd{98.4\,\%} \\
+\texttt{rp\_cholesky\_select} & 0.80\,s & 0.4\,\% \\
+predict L0             & 0.25\,s & 0.1\,\% \\
+predict L1 (57{,}344)  & 2.04\,s & 1.1\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize 98--100\,\% of GP cost at every \texttt{n\_coarse} tested
+(144--8192).}
+
+\vspace{3pt}
+\begin{alertblock}{Worth noting}
+The README lists \texttt{rp\_cholesky\_select} and \texttt{gp\_predict\_mean} as
+porting targets. They are \alert{$<$2\,\%}.
+\end{alertblock}
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{JAX: analytic gradients + GPU}
+\begin{table}\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+ & \textbf{numpy} & \textbf{jax} & \textbf{gain} \\
+\midrule
+fit              & 337.4\,s  & \gd{5.15\,s} & \gd{65$\times$} \\
+objective calls  & 1145      & \gd{140}     & 8.2$\times$ \\
+per call         & 294.6\,ms & \gd{23.6\,ms}& 12.5$\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize Two effects compound: exact gradients remove scipy's
+finite-difference penalty (5 NLL evals/iteration $\rightarrow$ 1, \emph{and}
+faster convergence); the H200 removes the $n^3$ scaling.}
+
+\vspace{3pt}
+\textbf{Per NLL evaluation} (float64)
+\begin{table}\footnotesize
+\setlength{\tabcolsep}{6pt}
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+\textbf{n} & \textbf{CPU} & \textbf{GPU} & \textbf{speedup} \\
+\midrule
+ 256 &   4.98\,ms & 0.46\,ms & 10.9$\times$ \\
+ 512 &  27.9\,ms  & 0.57\,ms & 48.8$\times$ \\
+2000 & 371.5\,ms  & 1.72\,ms & \gd{215$\times$} \\
+\bottomrule
+\end{tabular}
+\end{table}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Validating the JAX backend}
+\begin{columns}[T]
+\begin{column}{0.52\textwidth}
+\textbf{Gradients: complex-step verification}
+\begin{table}\small
+\begin{tabular}{@{}rrr@{}}
+\toprule
+\textbf{n} & \textbf{max rel err} & \textbf{grad scale} \\
+\midrule
+128 & \gd{1.2$\times10^{-13}$} & $1.8\times10^{4}$ \\
+256 & \gd{4.2$\times10^{-13}$} & $1.2\times10^{5}$ \\
+512 & \gd{2.3$\times10^{-11}$} & $1.4\times10^{6}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize $f'(x)=\mathrm{Im}\,f(x+ih)/h$ has no subtractive cancellation, so
+$h=10^{-20}$ is exact to machine precision. Needs a conjugation-free Cholesky:
+\texttt{conj().T} instead of \texttt{.T} gives 99.9\,\% error, so the test is
+genuinely sensitive. Naive real FD suggested $|\Delta|\!\approx\!4\times10^2$ ---
+cancellation, not a JAX error.}
+\end{column}
+\begin{column}{0.44\textwidth}
+\textbf{End-to-end, real data}
+\begin{itemize}\itemsep2pt
+  \item Both dark arms, 7 bounds, numpy vs jax
+  \item \gd{Error bound respected 28/28}
+  \item auto \texttt{max\_step}: CR identical to \gd{0.013\,\%}
+  \item \texttt{max\_step}=32: CR differs up to \bd{4.2\,\%}, no consistent
+        sign --- different HP optima, not a regression
+\end{itemize}
+
+\vspace{4pt}
+\begin{alertblock}{Consequence for deployment}
+At \texttt{max\_step}=32 the backends are \alert{not bit-equivalent}: the
+backend must be pinned between compress and decompress.
+\end{alertblock}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}{The bottleneck has moved}
+\begin{columns}[T]
+\begin{column}{0.46\textwidth}
+\begin{table}\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{component} & \textbf{before} & \textbf{after} \\
+\midrule
+HP fit            & 337.4\,s & \gd{5.15\,s} \\
+anchor selection  & 1.26\,s  & 1.26\,s \\
+predict L0 + L1   & 2.79\,s  & 2.79\,s \\
+\midrule
+\textbf{GP measured} & $\sim$341\,s & \gd{$\sim$9.2\,s} \\
+\textbf{GP observed} & --- & \bd{$\sim$45\,s} \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize From the GP/QoZ split added to \texttt{compress}:
+\texttt{t=57.8s (GP 46.9s + QoZ 10.9s)}.}
+\end{column}
+\begin{column}{0.50\textwidth}
+\textbf{The remaining $\sim$35\,s is not GP mathematics}
+
+\vspace{3pt}
+Full-volume NumPy work inside \texttt{compress}: copying/indexing a
+268-million-element array, quantising, zlib-ing the level-1 bins.
+\alert{Inferred by subtraction; not yet measured.}
+
+\vspace{4pt}
+\textbf{Next levers, ranked}
+\begin{itemize}\itemsep2pt
+  \item Avoid the extra 1\,GiB array copies ($\sim$35\,s)
+  \item Decompression ($\sim$45\,s) repeats the work
+  \item Reuse HPs across chunks (23 $\rightarrow$ fit once)
+  \item 4 GPUs, 4 chunks concurrently
+\end{itemize}
+
+\vspace{4pt}
+{\small \textbf{The GP is no longer the bottleneck}: a 337\,s problem removed,
+a $\sim$35\,s plumbing problem exposed.}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Total timings --- whole sweep and full scan}
+\begin{columns}[T]
+\begin{column}{0.56\textwidth}
+\textbf{Total per sweep} {\scriptsize(7 bounds, compress $+$ decompress)}
+\begin{table}\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrr@{}}
+\toprule
+\textbf{arm} & \textbf{backend} & \textbf{plain} & \textbf{hybrid} & \textbf{ovh} \\
+\midrule
+dark, auto   & numpy & 93.9\,s  & \gd{124.6\,s} & 1.3$\times$ \\
+dark, auto   & \gd{jax} & 97.2\,s & \gd{119.8\,s} & \gd{1.2$\times$} \\
+dark, ms32   & numpy & 100.1\,s & \bd{2300.8\,s} & \bd{23.0$\times$} \\
+dark, ms32   & jax\rlap{$^\dagger$} & 99.0\,s & 812.8\,s & 8.2$\times$ \\
+raw, auto    & numpy & 100.5\,s & 143.7\,s & 1.4$\times$ \\
+Miranda      & numpy & 8.3\,s   & 14.6\,s  & 1.8$\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+{\scriptsize $^\dagger$ contended by a concurrent profiling job --- do not quote.
+Per-GiB medians are on the earlier timing slide.}
+\end{column}
+\begin{column}{0.42\textwidth}
+\textbf{Full scan} {\scriptsize(1441 frames $=$ 22.5 chunks of 64)}
+\begin{table}\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{configuration} & \textbf{/chunk} & \textbf{total} \\
+\midrule
+plain QoZ          & 13.6\,s & \textbf{5.1\,min} \\
+hybrid auto \gd{jax}   & 16.1\,s & \gd{\textbf{6.1\,min}} \\
+hybrid auto numpy  & 18.5\,s & \textbf{6.9\,min} \\
+hybrid ms32 numpy  & 319.3\,s & \bd{\textbf{119.8\,min}} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\vspace{3pt}
+\textbf{What the totals reveal}
+\begin{itemize}\itemsep2pt
+  \item \texttt{max\_step}=32 turns a \textbf{6-minute} job into a
+        \textbf{2-hour} one, for inconsistent CR gains
+  \item JAX wins even at auto once JIT amortises
+        (1.3$\times\!\rightarrow\!$1.2$\times$)
+  \item Decompression barely differs by backend
+        (43.6 vs 46.4\,s): it never refits
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Decompression: the cost is \emph{not} the GP}
+\begin{columns}[T]
+\begin{column}{0.46\textwidth}
+\begin{table}\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{phase} & \textbf{time} & \textbf{share} \\
+\midrule
+header decode     & 0.00\,s & $\sim$0\,\% \\
+l0 assembly       & 0.72--1.36\,s & 8--11\,\% \\
+level-1 GP        & 0.39--0.73\,s & 4--6\,\% \\
+\textbf{QoZ $+$ file I/O} & \bd{7.2--11.8\,s} & \bd{80--88\,\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize Median over 16 chunk-runs, 1\,GiB chunks, eb\,=\,8 counts,
+jax backend.}
+
+\vspace{5pt}
+\begin{alertblock}{What ``decompress fast'' means}
+Decompression writes a \textbf{1\,GiB} l0 file, spawns the \texttt{qoz}
+binary, reads \textbf{1\,GiB} back. The fix is pipes / shared memory /
+linking QoZ as a library --- \alert{not} GPU work on the GP.
+\end{alertblock}
+\end{column}
+\begin{column}{0.50\textwidth}
+\textbf{Throughput across 8 consecutive chunks}
+\begin{table}\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & \textbf{comp} & \textbf{decomp} & \textbf{s/GiB} & \textbf{MiB/s} \\
+\midrule
+plain  &  65.2\,s & 31.5\,s & 12.1 & \gd{85} \\
+hybrid & 101.6\,s & 53.5\,s & 19.4 & 53 \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize The hybrid runs at \textbf{62\,\% of plain's throughput} --- the
+cost axis for a CR-vs-bandwidth Pareto.}
+
+\vspace{4pt}
+\textbf{The scan is strongly heterogeneous}
+\begin{table}\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+chunk & 0 & 1 & 2 & 3 & 4 & 5 & 6 & 7 \\
+\midrule
+CR plain & 366 & 720 & 936 & 939 & 855 & \gd{2328} & 1189 & 772 \\
+$\Delta$ hybrid & +0 & \gd{+39} & \gd{+25} & \gd{+27} & +10 & \gd{+31} & +9 & +9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize Plain CR spans \textbf{6$\times$} across chunks (366--2328).
+Every other result in this deck comes from \emph{one} chunk.}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Chunking and overlap --- does either help?}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Chunk size: essentially flat}
+\begin{table}\small
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+\textbf{frames} & \textbf{MiB} & \textbf{s/GiB} & \textbf{n\_coarse} \\
+\midrule
+16  &  256 & 22.7 & 256 \\
+32  &  512 & \gd{20.5} & 256 \\
+64  & 1024 & \gd{20.7} & 256 \\
+128 & 2048 & \bd{245.8} & \bd{2048} \\
+180 & 2880 & 25.4 & 512 \\
+\bottomrule
+\end{tabular}
+\end{table}
+{\scriptsize 20--25\,s/GiB everywhere except the 128-frame
+\texttt{max\_step} pathology. Chunking is \emph{necessary} (12\,GB will not
+fit as float32), not an optimisation.}
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{Overlapping disk I/O: cannot help}
+\begin{itemize}\itemsep2pt
+  \item Read is \alert{1.4--1.8\,\% of wall} (4.7--6.6\,s of 331--363\,s)
+  \item That is the hard ceiling on prefetching
+  \item A clean A/B is \emph{not constructible}: same frames $\rightarrow$
+        page-cache confound, different frames $\rightarrow$ workload confound
+\end{itemize}
+
+\vspace{4pt}
+\begin{block}{Where the real overlap is}
+GP pre-pass (our GPU, 2--8\,s) and QoZ (external CPU process, 12--15\,s) use
+\emph{different} resources --- the GPU idles while QoZ runs. Overlapping
+chunk $N$'s QoZ with chunk $N{+}1$'s GP is the genuine opportunity.
+\textit{Measurement in progress.}
+\end{block}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Overlapping computation and communication: 3.8$\times$}
+\begin{center}
+\includegraphics[width=0.95\textwidth,height=0.62\textheight,keepaspectratio]{overlap_scaling_slide.png}
+\end{center}
+\vspace{-6pt}
+{\small The ``communication'' worth overlapping was \alert{not} disk (1--1.8\,\%
+of wall) but the \textbf{1\,GiB temp-file round-trip into the QoZ subprocess}.
+GP (GPU) and QoZ (CPU process) use disjoint resources, so chunks pipeline.
+Full scan \textbf{17.1\,min $\rightarrow$ 4.5\,min} on one GPU; four are available.}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Decompression benchmark --- 5 repeats per configuration}
+\begin{center}
+\includegraphics[width=0.90\textwidth,height=0.60\textheight,keepaspectratio]{decomp_phases_slide.png}
+\end{center}
+\vspace{-6pt}
+{\small QoZ $+$ file I/O is \textbf{86--88\,\%} at every bound; the GP work
+(l0 $+$ level-1) never exceeds 12\,\%. Hybrid decompression is \emph{competitive
+with plain} (99--150 vs 112--167\,MiB/s) and \gd{faster at eb\,=\,1--2}.
+Hybrid spread is \gd{0.9--4.7\,\%}; plain is \bd{15--40\,\%}.}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Pareto: compression ratio vs bandwidth}
+\begin{center}
+\includegraphics[width=0.95\textwidth,height=0.60\textheight,keepaspectratio]{pareto_cr_bandwidth_slide.png}
+\end{center}
+\vspace{-6pt}
+{\small \textbf{Compression} (left): a genuine trade --- at eb\,=\,8 the hybrid
+gives $+$53\,\% CR for $-$47\,\% bandwidth. Neither dominates.\\
+\textbf{Decompression} (right): at eb\,$\geq$\,8 the hybrid \gd{dominates} ---
+\textbf{same} bandwidth ($\sim$149\,MiB/s), substantially higher CR. For a
+compress-once / read-many workflow that is the axis that matters.}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Open questions --- and who we need them from}
+\begin{table}\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llp{6.4cm}@{}}
+\toprule
+\textbf{Who} & \textbf{What we need} & \textbf{Why it blocks us} \\
+\midrule
+\textbf{Hemant /} & the \textbf{270\,MPa parameter} & No MIDAS run without it: no
+  geometry, no \texttt{RingThresh}, \\
+\textbf{Dishant}  & \textbf{file} (\texttt{.txt}) & no \texttt{Dark} path. \alert{The single
+  biggest blocker.} \\[3pt]
+                  & which \textbf{application-specific} & Grain count?
+  misorientation? centroid? strain? \\
+                  & \textbf{quality metric} counts & Decides what the R--D plot's
+  second axis even is \\[3pt]
+                  & the \textbf{omega step} & Third dim is rotation, not space.
+  1440\,$\times$\,0.25$^\circ$ \\
+                  & (and \# of layers) & $=$ 360$^\circ$ fits exactly, but it is a guess \\[5pt]
+\textbf{Sujata}   & which \textbf{upper bound} & Entropy floor vs rank-$k$ Nyström
+  vs R--D bound \\
+                  & & differ by orders of magnitude (next slide) \\[5pt]
+\textbf{Jessie}   & review of \textbf{3 defect fixes} & GCC-13 build, BLAS
+  threading, RPCholesky \\
+                  & & (branch \texttt{fix/gcc13-cstdint-includes} pushed) \\[3pt]
+                  & the \texttt{max\_step} \textbf{heuristic} & 128-frame chunks
+  silently cost 26$\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\vspace{1pt}
+{\small Everything measured so far is \textbf{instrumentation} --- the bits
+round-trip within bound and we know the cost. \alert{Whether the science
+survives is untested}, and that rests entirely on the first row.}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Questions for Sujata --- comparison to the upper bound}
+\begin{columns}[T]
+\begin{column}{0.50\textwidth}
+{\small Robert asked for ``comparison to the upper bound''. We need to know
+\emph{which} bound --- the candidates differ by orders of magnitude.}
+
+\vspace{4pt}
+\textbf{Q1. Which upper bound?}
+\begin{itemize}\itemsep2pt
+  \item \textbf{(a)} Empirical entropy of the quantised residuals --- a floor
+        for any entropy coder. \gd{Computable now}
+  \item \textbf{(b)} Best rank-$k$ Nyström (GP side). \gd{Already have it}:
+        optimal rank-51 rel.\ trace error \textbf{0.343} rough /
+        \textbf{0.0018} smooth
+  \item \textbf{(c)} A rate--distortion bound for the source --- needs a
+        source model we do not have
+\end{itemize}
+
+\vspace{3pt}
+\textbf{Q2.} Per error bound, or a curve over the R--D plane?
+\end{column}
+\begin{column}{0.46\textwidth}
+\textbf{Context we can hand you}
+\begin{itemize}\itemsep2pt
+  \item Real FF-HEDM, $64\times2048^2$ chunks, dark-subtracted
+  \item \textbf{CR 10--3000$\times$} over eb $=$ 0.5--32 counts; bound respected
+        in \gd{every} run
+  \item Post-dark background $\sigma\!\approx\!5$ counts, sparse peaks to 2700
+        --- $>$99.9\,\% near-constant
+  \item Residuals + bit-rates logged per run
+\end{itemize}
+
+\vspace{4pt}
+\textbf{Q3.} For \emph{sparse-peak} data, is a plain entropy floor the right
+reference?
+
+\vspace{3pt}
+\textbf{Q4.} A standard estimator we should use, so the comparison is one the
+community recognises?
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Limitations \& next steps}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\textbf{Limitations}
+\begin{itemize}\itemsep2pt
+  \item One chunk, one layer, one sample --- no error bars
+  \item Gains at bounds that may be \alert{too loose} to be
+        scientifically usable
+  \item \alert{No MIDAS validation}: grain recovery untested
+  \item Raw vs dark-subtracted is a real pipeline choice
+\end{itemize}
+\end{column}
+\begin{column}{0.5\textwidth}
+\textbf{Next}
+\begin{itemize}\itemsep2pt
+  \item Obtain the \textbf{270\,MPa parameter file}
+        (\texttt{.txt}) --- the remaining blocker
+  \item Build MIDAS; baseline reconstruction on original frames
+  \item Re-run on decompressed frames; compare \texttt{Grains.csv}
+  \item Explain the 8-count spike
+  \item Repeat across layers for error bars
+\end{itemize}
+\end{column}
+\end{columns}
+
+\vspace{2pt}
+\begin{block}{What we can and cannot say}
+\textbf{Can:} the bits round-trip within bound, and the hybrid compresses
+$\sim$7--8\,\% better on dark-subtracted frames at equal or better PSNR.\\
+\textbf{Cannot:} that the science survives.
+\end{block}
+\end{frame}
+
+\end{document}

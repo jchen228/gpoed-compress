@@ -1,0 +1,96 @@
+[
+  {
+    "cr": 15.36250337668448,
+    "psnr": 88.24863830641542,
+    "max_err": 1.0,
+    "eb_abs": 1.0,
+    "bound_ok": true,
+    "cmp_bytes": 196575962,
+    "comp_time": 26.23917007446289,
+    "decomp_time": 15.083035230636597,
+    "method": "plain",
+    "eb_abs_requested": 1.0,
+    "eb_rel": 6.702412868632708e-05,
+    "shape": [
+      180,
+      2048,
+      2048
+    ],
+    "kind": "ge5",
+    "start": 688,
+    "nframes": 180
+  },
+  {
+    "cr": 15.364716056924882,
+    "psnr": 88.24855953713895,
+    "max_err": 1.0,
+    "eb_abs": 1.0,
+    "bound_ok": true,
+    "cmp_bytes": 196547653,
+    "comp_time": 42.68969964981079,
+    "decomp_time": 28.65673542022705,
+    "n_coarse": 512,
+    "n_anchors": 51,
+    "max_step": 128,
+    "header_bytes": 3588,
+    "qoz_bytes": 196544061,
+    "method": "hybrid",
+    "eb_abs_requested": 1.0,
+    "eb_rel": 6.702412868632708e-05,
+    "shape": [
+      180,
+      2048,
+      2048
+    ],
+    "kind": "ge5",
+    "start": 688,
+    "nframes": 180
+  },
+  {
+    "cr": 745.727512414186,
+    "psnr": 77.90957769623566,
+    "max_err": 8.0,
+    "eb_abs": 8.0,
+    "bound_ok": true,
+    "cmp_bytes": 4049601,
+    "comp_time": 20.35749626159668,
+    "decomp_time": 13.61889934539795,
+    "method": "plain",
+    "eb_abs_requested": 8.0,
+    "eb_rel": 0.0005361930294906167,
+    "shape": [
+      180,
+      2048,
+      2048
+    ],
+    "kind": "ge5",
+    "start": 688,
+    "nframes": 180
+  },
+  {
+    "cr": 1210.9802210634207,
+    "psnr": 78.54238250906859,
+    "max_err": 7.999999217689037,
+    "eb_abs": 8.0,
+    "bound_ok": true,
+    "cmp_bytes": 2493764,
+    "comp_time": 35.39980745315552,
+    "decomp_time": 13.515203475952148,
+    "n_coarse": 512,
+    "n_anchors": 51,
+    "max_step": 128,
+    "header_bytes": 2555,
+    "qoz_bytes": 2491205,
+    "method": "hybrid",
+    "eb_abs_requested": 8.0,
+    "eb_rel": 0.0005361930294906167,
+    "shape": [
+      180,
+      2048,
+      2048
+    ],
+    "kind": "ge5",
+    "start": 688,
+    "nframes": 180
+  }
+]
