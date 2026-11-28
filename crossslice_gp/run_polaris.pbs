@@ -1,0 +1,62 @@
+#!/bin/bash
+#PBS -N crossslice_gp
+#PBS -l select=1:ncpus=32:mem=128gb
+#PBS -l walltime=06:00:00
+#PBS -l filesystems=home:eagle
+#PBS -q preemptable
+#PBS -A SDR
+#PBS -o /home/jchen228/crossslice_gp/results/job.out
+#PBS -e /home/jchen228/crossslice_gp/results/job.err
+
+# ── environment ──────────────────────────────────────────────────────────────
+module load conda/2024-04-29
+conda activate /home/jchen228/envs/gp_env   # adjust: needs numpy, scipy
+
+# ── paths — edit these ───────────────────────────────────────────────────────
+DATA_DIR=/grand/projects/SDR/Miranda/100x500x500   # directory with field .f32 files
+QOZ_BIN=/home/jchen228/QoZ-hybrid/install/bin/qoz
+OUTDIR=/home/jchen228/crossslice_gp/results
+SCRIPT_DIR=/home/jchen228/crossslice_gp
+
+# ── verify ───────────────────────────────────────────────────────────────────
+echo "QoZ:  $(ls -lh $QOZ_BIN 2>/dev/null || echo MISSING)"
+echo "Data: $(ls $DATA_DIR/*.f32 2>/dev/null | wc -l) .f32 files found"
+
+mkdir -p $OUTDIR
+
+# ── Miranda ATM fields ───────────────────────────────────────────────────────
+# U (smooth velocity), W (vertical velocity), QCLOUD (cloud water mixing ratio)
+python $SCRIPT_DIR/benchmark_crossslice_gp.py \
+    --data-dir    $DATA_DIR \
+    --qoz-bin     $QOZ_BIN \
+    --output      $OUTDIR/miranda_UWQ.txt \
+    --fields      U,W,QCLOUD \
+    --dims        100,500,500 \
+    --ebs         1e-2,1e-3,1e-4 \
+    --log-fields  QCLOUD \
+    2>&1 | tee $OUTDIR/miranda_UWQ.log
+
+# ── Additional fields (uncomment and adjust as needed) ───────────────────────
+# python $SCRIPT_DIR/benchmark_crossslice_gp.py \
+#     --data-dir   $DATA_DIR \
+#     --qoz-bin    $QOZ_BIN \
+#     --output     $OUTDIR/miranda_density.txt \
+#     --fields     density \
+#     --dims       100,500,500 \
+#     --ebs        1e-2,1e-3,1e-4 \
+#     --log-fields "" \
+#     2>&1 | tee $OUTDIR/miranda_density.log
+
+# ── Hurricane Isabel (3D volume, different dims) ─────────────────────────────
+# python $SCRIPT_DIR/benchmark_crossslice_gp.py \
+#     --data-dir      /grand/projects/SDR/Hurricane/100x500x500 \
+#     --qoz-bin       $QOZ_BIN \
+#     --output        $OUTDIR/hurricane.txt \
+#     --fields        Uf48,Vf48,Wf48,TCf48,CLOUDf48 \
+#     --file-pattern  {field}.bin.f32 \
+#     --dims          100,500,500 \
+#     --ebs           1e-2,1e-3,1e-4 \
+#     --log-fields    CLOUDf48 \
+#     2>&1 | tee $OUTDIR/hurricane.log
+
+echo "Job finished at $(date)"

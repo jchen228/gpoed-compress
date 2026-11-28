@@ -1,0 +1,62 @@
+QoZ binary   : /Users/jchen228/Desktop/Argonne/QoZ-hybrid/install/bin/qoz
+Direction 1  : Cross-slice GP (z-1 coarse grid → z full grid as residual predictor)
+Coarse grid  : max_step=32 (256 pts)  refit_every=10 slices
+Header       : 16 bytes/slice (z>=1 only: ls_xy+sig2)
+Sparsity gate: fall back to plain QoZ if >=50% of prev-slice coarse pts near-min
+
+
+========================================================================
+Field: U  (smooth)  dr=92.58
+
+      EB                    method        CR   PSNR(dB)   bitrate    time
+  ------  ------------------------  --------  ---------  --------  ------
+   1e-02              qoz_2d (ref)     90.16x      53.48    0.3549    2.3s
+   1e-02             crossslice_gp     91.46x      53.42    0.3499   66.1s
+         [ΔCR=+1.4%  ΔPSNR=-0.06 dB vs qoz_2d]
+
+   1e-03              qoz_2d (ref)     22.84x      68.23    1.4012    2.7s
+   1e-03             crossslice_gp     23.02x      68.19    1.3904   65.0s
+         [ΔCR=+0.8%  ΔPSNR=-0.04 dB vs qoz_2d]
+
+   1e-04              qoz_2d (ref)      8.33x      84.91    3.8437    3.0s
+   1e-04             crossslice_gp      8.34x      84.90    3.8378   66.4s
+         [ΔCR=+0.2%  ΔPSNR=-0.00 dB vs qoz_2d]
+
+
+========================================================================
+Field: W  (turbulent)  dr=16.57
+
+      EB                    method        CR   PSNR(dB)   bitrate    time
+  ------  ------------------------  --------  ---------  --------  ------
+   1e-02              qoz_2d (ref)     61.13x      51.12    0.5234    2.8s
+   1e-02             crossslice_gp     60.61x      51.23    0.5280   66.8s  [sparse_fallback=1/99]
+         [ΔCR=-0.9%  ΔPSNR=+0.10 dB vs qoz_2d]
+
+   1e-03              qoz_2d (ref)     14.37x      66.16    2.2273    2.9s
+   1e-03             crossslice_gp     14.43x      66.10    2.2183   68.4s
+         [ΔCR=+0.4%  ΔPSNR=-0.07 dB vs qoz_2d]
+
+   1e-04              qoz_2d (ref)      6.07x      84.83    5.2720    3.2s
+   1e-04             crossslice_gp      6.06x      84.86    5.2827   70.5s
+         [ΔCR=-0.2%  ΔPSNR=+0.03 dB vs qoz_2d]
+
+
+========================================================================
+Field: QCLOUD  (sparse)  dr=5.327  [log-space]
+
+      EB                    method        CR   PSNR(dB)   bitrate    time
+  ------  ------------------------  --------  ---------  --------  ------
+   1e-02              qoz_2d (ref)     76.99x      56.79    0.4157    3.0s
+   1e-02             crossslice_gp     76.98x      56.79    0.4157    2.8s  [sparse_fallback=99/99]
+         [ΔCR=-0.0%  ΔPSNR=+0.00 dB vs qoz_2d]
+
+   1e-03              qoz_2d (ref)     40.87x      77.27    0.7829    2.9s
+   1e-03             crossslice_gp     40.87x      77.27    0.7829    2.9s  [sparse_fallback=99/99]
+         [ΔCR=+0.0%  ΔPSNR=+0.00 dB vs qoz_2d]
+
+   1e-04              qoz_2d (ref)     21.25x      97.62    1.5056    3.0s
+   1e-04             crossslice_gp     21.25x      97.62    1.5057    3.3s  [sparse_fallback=99/99]
+         [ΔCR=-0.0%  ΔPSNR=+0.00 dB vs qoz_2d]
+
+
+Done.
