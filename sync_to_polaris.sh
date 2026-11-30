@@ -24,6 +24,10 @@ rsync -avz --progress \
   ~/Desktop/Argonne/hurricane_hybrid_gp.py \
   "${POLARIS_USER}@${POLARIS_HOST}:${REMOTE_BASE}/Argonne/"
 
+rsync -avz --progress \
+  ~/Desktop/Argonne/hpc_benchmark/benchmark_comprehensive.py \
+  "${POLARIS_USER}@${POLARIS_HOST}:${REMOTE_BASE}/Argonne/hpc_benchmark/"
+
 echo ""
 echo "=== 2. Syncing patched C++ headers ==="
 rsync -avz --progress \

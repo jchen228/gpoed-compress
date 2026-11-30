@@ -1,0 +1,167 @@
+#!/bin/bash
+#PBS -N gp_benchmark
+#PBS -l select=1:system=polaris
+#PBS -l walltime=08:00:00
+#PBS -l filesystems=home:grand
+#PBS -q debug
+#PBS -A <PROJECT_ALLOCATION>
+
+# ════════════════════════════════════════════════════════════════════════════
+# Polaris (Argonne National Laboratory) PBS job script for the
+# comprehensive GP compression benchmark.
+#
+# Submit with:
+#   qsub run_polaris.pbs
+#
+# Edit the USER CONFIG section below before submitting.
+# ════════════════════════════════════════════════════════════════════════════
+
+set -euo pipefail
+cd "${PBS_O_WORKDIR}"
+
+# ── USER CONFIG ──────────────────────────────────────────────────────────────
+# Absolute paths — adjust these for your Polaris allocation
+
+SCRIPT_DIR="${PBS_O_WORKDIR}"           # directory containing this script
+DATA_DIR="/grand/<project>/data"        # directory with field .f32 files
+OUT_DIR="${SCRIPT_DIR}/results"         # output directory for CSVs + artifacts
+GP_DIR="${SCRIPT_DIR}/gpoed-compress-clone/crossslice_gp"
+
+# Binaries — build these on Polaris first (see BUILD NOTES below)
+QOZ_BIN="${SCRIPT_DIR}/QoZ/install/bin/qoz"
+TTHRESH_BIN="${SCRIPT_DIR}/tthresh/build/tthresh"
+SZ3_BIN="/soft/compressors/SZ3/bin/sz3"      # adjust if Polaris provides SZ3
+ZFP_BIN="/soft/compressors/zfp/bin/zfp"      # adjust if Polaris provides ZFP
+
+# Dataset parameters
+FIELDS="U,W,QCLOUD"
+DIMS="100,500,500"
+FILE_PATTERN="{field}f48.bin.f32"
+LOG_FIELDS="QCLOUD"
+
+# GP parameters
+REFIT_EVERY=10
+N_ANCHORS=300
+COARSE_STEP=20
+
+# Error bounds: 15 log-spaced from 1e-1 to 1e-8
+N_EBS=15
+EB_MAX=1e-1
+EB_MIN=1e-8
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Environment ───────────────────────────────────────────────────────────────
+module load conda/2024-04-29
+conda activate base   # or your named env with numpy, scipy, scikit-image
+
+# If using a custom conda env:
+# conda activate gp_compress
+
+export PYTHONPATH="${GP_DIR}:${PYTHONPATH:-}"
+
+mkdir -p "${OUT_DIR}"
+mkdir -p "${OUT_DIR}/logs"
+
+LOG_FILE="${OUT_DIR}/logs/job_${PBS_JOBID}.log"
+
+echo "================================================" | tee -a "${LOG_FILE}"
+echo "Job ID     : ${PBS_JOBID}"                        | tee -a "${LOG_FILE}"
+echo "Node       : $(hostname)"                          | tee -a "${LOG_FILE}"
+echo "Start      : $(date)"                              | tee -a "${LOG_FILE}"
+echo "Data dir   : ${DATA_DIR}"                          | tee -a "${LOG_FILE}"
+echo "Out dir    : ${OUT_DIR}"                           | tee -a "${LOG_FILE}"
+echo "================================================" | tee -a "${LOG_FILE}"
+
+# ── Build sz_entropy.so if needed ─────────────────────────────────────────────
+# (Used by the benchmark script's GP method imports from hybrid_qoz_gp_v2.py)
+ENTROPY_SO="${SCRIPT_DIR}/batch_gp_pred/sz_entropy.so"
+if [[ ! -f "${ENTROPY_SO}" ]]; then
+    echo "Building sz_entropy.so ..." | tee -a "${LOG_FILE}"
+    cd "${SCRIPT_DIR}/batch_gp_pred"
+    QOZ_SRC="${SCRIPT_DIR}/QoZ" bash build_sz_entropy.sh
+    cd "${SCRIPT_DIR}"
+fi
+
+# ── Run benchmark ─────────────────────────────────────────────────────────────
+python "${SCRIPT_DIR}/benchmark_comprehensive.py" \
+    --data-dir    "${DATA_DIR}" \
+    --fields      "${FIELDS}" \
+    --dims        "${DIMS}" \
+    --file-pattern "${FILE_PATTERN}" \
+    --qoz-bin     "${QOZ_BIN}" \
+    --tthresh-bin "${TTHRESH_BIN}" \
+    --sz3-bin     "${SZ3_BIN}" \
+    --zfp-bin     "${ZFP_BIN}" \
+    --out-dir     "${OUT_DIR}" \
+    --ebs         "${N_EBS}" \
+    --eb-min      "${EB_MIN}" \
+    --eb-max      "${EB_MAX}" \
+    --log-fields  "${LOG_FIELDS}" \
+    --refit-every "${REFIT_EVERY}" \
+    --n-anchors   "${N_ANCHORS}" \
+    --coarse-step "${COARSE_STEP}" \
+    --methods     all \
+    2>&1 | tee -a "${LOG_FILE}"
+
+EXIT_CODE=$?
+
+echo "================================================" | tee -a "${LOG_FILE}"
+echo "End: $(date)"                                      | tee -a "${LOG_FILE}"
+echo "Exit code: ${EXIT_CODE}"                           | tee -a "${LOG_FILE}"
+
+# Report any errors logged by the benchmark script
+ERR_FILE="${OUT_DIR}/errors.log"
+if [[ -f "${ERR_FILE}" ]] && [[ -s "${ERR_FILE}" ]]; then
+    echo ""                                              | tee -a "${LOG_FILE}"
+    echo "*** ERRORS DETECTED (see ${ERR_FILE}):"        | tee -a "${LOG_FILE}"
+    cat "${ERR_FILE}"                                    | tee -a "${LOG_FILE}"
+else
+    echo "No errors detected."                           | tee -a "${LOG_FILE}"
+fi
+
+if [[ ${EXIT_CODE} -ne 0 ]]; then
+    echo "*** JOB FAILED with exit code ${EXIT_CODE} ***" | tee -a "${LOG_FILE}"
+    exit ${EXIT_CODE}
+fi
+
+# ════════════════════════════════════════════════════════════════════════════
+# BUILD NOTES for Polaris
+# ════════════════════════════════════════════════════════════════════════════
+#
+# 1. QoZ
+#    module load cmake/3.23.2 gcc/12.2.0
+#    git clone https://github.com/szcompressor/QoZ
+#    cd QoZ && mkdir build && cd build
+#    cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=../install
+#    make -j16 install
+#
+# 2. TTHRESH
+#    module load cmake/3.23.2 gcc/12.2.0
+#    git clone https://github.com/rballester/tthresh
+#    cd tthresh && mkdir build && cd build
+#    cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+#    make -j16
+#
+# 3. SZ3  — check if already available:
+#    module avail SZ3
+#    # If not available, build from source:
+#    git clone https://github.com/szcompressor/SZ3
+#    cd SZ3 && mkdir build && cd build
+#    cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=../install
+#    make -j16 install
+#
+# 4. ZFP  — check if already available:
+#    module avail zfp
+#    # If not available:
+#    git clone https://github.com/LLNL/zfp
+#    cd zfp && mkdir build && cd build
+#    cmake .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=../install
+#    make -j16 install
+#
+# 5. Python environment
+#    module load conda/2024-04-29
+#    conda create -n gp_compress python=3.11 numpy scipy scikit-image
+#    conda activate gp_compress
+#    # Then edit "conda activate" line above to use: conda activate gp_compress
+#
+# ════════════════════════════════════════════════════════════════════════════

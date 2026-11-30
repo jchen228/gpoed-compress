@@ -1333,6 +1333,120 @@ Spack staging path differs.
 
 ---
 
+### Dyadic / Hybrid GP vs SZ3 (repo root)
+
+Hurricane ISABEL **W**-field (`Wf48.bin.f32`, 100×500×500) experiments that follow the SZ3 `ALGO_INTERP` dyadic coarse-to-fine schedule and replace some or all of its predictors with Gaussian Process prediction. Unlike the subfolder scripts, these sit directly at the repo root. Each script runs the SZ3 baseline(s) at every error bound in `EB_VALUES`, runs its GP variant, and writes a rate-distortion plot plus a mirrored run log to `OUT_DIR`.
+
+---
+
+#### `hurricane_hybrid_gp.py`
+
+Hybrid GP: GP-assisted dyadic compression. It follows the SZ3 interpolation schedule exactly, but handles the first `GP_LEVELS` dyadic levels with a GP and the remaining levels with SZ3-style cubic-spline interpolation (4 nearest known values along the prediction axis; O(N), fast). At level 0 (coarse grid, stride `INIT_STRIDE`) it (1) fits GP hyperparameters (`ls_xy`, `ls_z`, `sig²`) by marginal likelihood on the coarse-grid points, (2) selects `ANCHOR_FRAC` of those points with RPCholesky+GKS and stores them as raw float32, (3) predicts the rest with a full GP (no local-neighbour truncation, since the conditioning set is small), and (4) quantises the residuals and adds the reconstructed values to the conditioning set. Levels `1 … GP_LEVELS-1` repeat this, predicting all new midpoints in one full GP conditioned on everything resolved so far. The motivation is that SZ3 pays for storing the whole coarse grid as raw float32 and for high-entropy residuals in the early, sparse rounds; a small GP budget on the first levels attacks both.
+
+Baselines run alongside: SZ3 `ALGO_INTERP` and QoZ at levels 1–4 (via external binaries).
+
+**Usage**
+
+```bash
+python3 hurricane_hybrid_gp.py
+```
+
+Requires built `sz3` and `qoz` binaries (see the paths below). Writes `rd_hybrid_gp.png` (rate-distortion curves vs. SZ3-Interp and QoZ-1…4), a per-level breakdown printed to the log, and `run_log_hybrid_gp.txt`. `hybrid_gp_diagram.py` illustrates this algorithm.
+
+**Configuration** — edit only the block at the top of the file:
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATA_PATH` | `.../100x500x500/Wf48.bin.f32` | Hurricane W-field volume |
+| `SZ3_BIN` | `.../SZ3/build/tools/sz3/sz3` | Path to built SZ3 binary |
+| `QOZ_BIN` | `.../QoZ/install/bin/qoz` | Path to built QoZ binary |
+| `OUT_DIR` | `~/Desktop/Argonne` | Output directory for plot and log |
+| `NZ, NY, NX` | `100, 500, 500` | Volume dimensions (`N` = 25M points) |
+| `EB_VALUES` | `[0.005, 0.01, 0.02, 0.05, 0.1]` | Absolute error bounds swept |
+| `INIT_STRIDE` | `32` | Coarse-grid stride (level 0) |
+| `ANCHOR_FRAC` | `0.05` | Fraction of level-0 grid stored as raw float32 anchors |
+| `GP_LEVELS` | `2` | Number of dyadic levels handled by GP (level 0 = coarse grid, level 1 = first midpoints) |
+| `NOISE` | `1e-4` | GP nugget for the full GP solve |
+| `HP_N_OBS` | `None` | Points for hyperparameter fitting (`None` → all coarse-grid points) |
+| `SEED` | `42` | RNG seed |
+
+---
+
+#### `hurricane_interp_progressive_gp.py`
+
+Compares SZ3 pure interpolation against a progressive GP that uses the same dyadic midpoint structure. Level-0 anchors sit at multiples of `INIT_STRIDE`; at each later level, `ANCHOR_FRAC` of the new midpoints are chosen by RPCholesky as true sensors, and the rest are predicted by a **local** GP (`K_LOCAL` nearest already-resolved neighbours, mirroring the neighbourhood an interpolator uses), quantised, and fed back into the conditioning set. Global GP hyperparameters are fitted once on a subsample (`HP_N_OBS` points). Error histograms (with the `ACCEPT_BINS` threshold marked) are saved per error bound. The header comment lists deferred variations (universal kriging mean, hybrid RPCholesky→max-residual placement, 2D slice-wise fallback, patched GP, etc.).
+
+**Usage**
+
+```bash
+python3 hurricane_interp_progressive_gp.py
+```
+
+Requires a built `sz3` binary. Writes `rd_interp_gp.png`, `hist_eb{eb}.png` for each error bound, and `run_log.txt`.
+
+**Configuration** — edit only the block at the top of the file:
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATA_PATH` / `SZ3_BIN` / `OUT_DIR` | local Argonne paths | Data file, SZ3 binary, output directory |
+| `NZ, NY, NX` | `100, 500, 500` | Volume dimensions |
+| `EB_VALUES` | `[0.005, 0.01, 0.02, 0.05, 0.1]` | Absolute error bounds swept |
+| `INIT_STRIDE` | `32` | Coarse-grid spacing; level-0 anchors at multiples of this |
+| `ANCHOR_FRAC` | `0.1` | Fraction of midpoints (levels 1+) that become true sensors |
+| `ACCEPT_BINS` | `1` | Threshold shown in error histograms |
+| `K_LOCAL` | `4` | Nearest neighbours for local GP prediction |
+| `MAX_CAND` | `2000` | Max candidates fed to RPCholesky (subsampled if larger) |
+| `HP_N_OBS` | `600` | Points for hyperparameter marginal-likelihood fitting |
+| `NOISE` | `1e-3` | GP nugget |
+| `SEED` | `42` | RNG seed |
+
+---
+
+#### `hurricane_patch_gp.py`
+
+Patch GP: spatial block-partitioned GP compression. Global hyperparameters are fitted on a random subsample, and patch sizes are derived from the fitted length scales. The volume is split into outer blocks, each subdivided into inner blocks whose centre point is an anchor candidate. Over K rounds (one per inner-block position): **Step A** collects one centre candidate per outer block, selects `ANCHOR_FRAC` of them with RPCholesky+GKS as raw float32 anchors, and predicts the remaining centres with a local GP (quantised and added to the conditioning set); **Step B** predicts every non-centre pixel of the active inner blocks from the global conditioning set via a KD-tree (`K_LOCAL` nearest neighbours), then quantises and adds them. After K rounds every point is resolved. True anchors carry ~zero noise; pseudo-anchors carry noise `EB / y_std` to reflect quantisation uncertainty. Compared against SZ3 `ALGO_INTERP`.
+
+**Usage**
+
+```bash
+python3 hurricane_patch_gp.py
+```
+
+Requires a built `sz3` binary. Writes `rd_patch_gp.png`, `hist_patch_eb{eb}.png` per error bound, and `run_log_patch_gp.txt`.
+
+**Configuration** — edit only the block at the top of the file:
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATA_PATH` / `SZ3_BIN` / `OUT_DIR` | local Argonne paths | Data file, SZ3 binary, output directory |
+| `NZ, NY, NX` | `100, 500, 500` | Volume dimensions |
+| `EB_VALUES` | `[0.005, 0.01, 0.02, 0.05, 0.1]` | Absolute error bounds swept |
+| `ANCHOR_FRAC` | `0.1` | Fraction of centre candidates kept as true anchors |
+| `K_LOCAL` | `20` | Nearest neighbours for local GP |
+| `MAX_CAND` | `2000` | RPCholesky candidate cap |
+| `HP_N_OBS` | `600` | Points for global hyperparameter fitting |
+| `OUTER_MULT` | `4` | Outer block size = `OUTER_MULT` × inner block size per dimension |
+| `NOISE` | `1e-3` | GP nugget (overridden per point in prediction) |
+| `SEED` | `42` | RNG seed |
+
+---
+
+#### `hybrid_gp_diagram.py`
+
+Figure-only script (no data or config block): draws a 4-panel schematic of the Hybrid GP dyadic schedule from `hurricane_hybrid_gp.py` for levels 0 and 1 (`GP_LEVELS = 2`) on a synthetic smooth 2D field over an 8×8 domain. Panels show (a) the 9 level-0 candidates (stride 4), (b) which are stored as raw float32 anchors (RPCholesky-selected) vs. GP-predicted, (c) the 16 new level-1 midpoints (stride 2), and (d) the anchor/GP-predicted split at level 1; a note marks levels 2+ as cubic spline. Anchor selections are illustrative, not computed. Uses the slide colour palette defined at the top.
+
+**Usage**
+
+```bash
+python3 hybrid_gp_diagram.py
+```
+
+Writes `hybrid_gp_diagram.png` (180 dpi). The output path is hardcoded near the bottom of the file (`out = ...`); edit it for your machine.
+
+---
+
+---
+
 ## Datasets
 
 **ISABEL Hurricane Simulation**

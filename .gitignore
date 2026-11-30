@@ -12,7 +12,7 @@ mug comp/
 # locally for reference, don't ship it in this repo)
 fz_tutorial/
 
-# Generated plots and figures
+# Generated plots and figures (allow figures/ output dir)
 *.png
 *.jpg
 *.jpeg
@@ -20,6 +20,8 @@ fz_tutorial/
 *.mp4
 frames_panels/
 frames_hists/
+!figures/*.png
+!figures/*.pdf
 
 # Generated model artifacts and result tables
 *.npz
@@ -43,7 +45,7 @@ __pycache__/
 *.toc
 
 # Presentation / poster source and output files
-*.tex
+# *.tex — removed so LaTeX sources are tracked in slides/
 *.pptx
 SassyPresentation.pdf
 chen.jessie.pdf

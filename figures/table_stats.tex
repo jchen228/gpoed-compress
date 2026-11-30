@@ -1,0 +1,99 @@
+\begin{table}[t]
+\centering
+\caption{Compression results for field U at three relative error bounds.}
+\label{tab:u}
+\small
+\begin{tabular}{l l r r r r}
+\toprule
+Method & $\varepsilon_r$ & CR & PSNR (dB) & SSIM & Bitrate \\
+\midrule
+Cross-slice GP & $10^{-2}$ & 22.80 & 46.95 & 0.9818 & 1.4036 \\
+Global-slice GP & $10^{-2}$ & 19.55 & 47.04 & 0.9822 & 1.6372 \\
+QoZ HPEZ & $10^{-2}$ & 17.87 & 46.77 & 0.9811 & 1.7908 \\
+SZ3 & $10^{-2}$ & 104.71 & 48.90 & 0.9891 & 0.3056 \\
+T-THRESH & $10^{-2}$ & 76.07 & 38.18 & 0.9072 & 0.4207 \\
+ZFP & $10^{-2}$ & 9.10 & 68.48 & 0.9999 & 3.5157 \\
+\midrule
+Cross-slice GP & $10^{-3}$ & 7.34 & 66.03 & 0.9998 & 4.3585 \\
+Global-slice GP & $10^{-3}$ & 6.89 & 66.00 & 0.9998 & 4.6473 \\
+QoZ HPEZ & $10^{-3}$ & 6.31 & 66.02 & 0.9998 & 5.0693 \\
+SZ3 & $10^{-3}$ & 18.41 & 65.65 & 0.9998 & 1.7380 \\
+T-THRESH & $10^{-3}$ & 28.45 & 50.23 & 0.9925 & 1.1249 \\
+ZFP & $10^{-3}$ & 5.31 & 85.31 & 1.0000 & 6.0293 \\
+\midrule
+Cross-slice GP & $10^{-4}$ & 3.36 & 85.57 & 1.0000 & 9.5321 \\
+Global-slice GP & $10^{-4}$ & 3.23 & 85.55 & 1.0000 & 9.9002 \\
+QoZ HPEZ & $10^{-4}$ & 2.68 & 85.66 & 1.0000 & 11.9287 \\
+SZ3 & $10^{-4}$ & 6.79 & 85.03 & 1.0000 & 4.7130 \\
+T-THRESH & $10^{-4}$ & 13.81 & 64.59 & 0.9997 & 2.3176 \\
+ZFP & $10^{-4}$ & 3.59 & 103.06 & 1.0000 & 8.9042 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Compression results for field W at three relative error bounds.}
+\label{tab:w}
+\small
+\begin{tabular}{l l r r r r}
+\toprule
+Method & $\varepsilon_r$ & CR & PSNR (dB) & SSIM & Bitrate \\
+\midrule
+Cross-slice GP & $10^{-2}$ & 60.73 & 51.17 & 0.9861 & 0.5269 \\
+Global-slice GP & $10^{-2}$ & 49.82 & 51.21 & 0.9860 & 0.6423 \\
+QoZ HPEZ & $10^{-2}$ & 61.14 & 51.12 & 0.9856 & 0.5234 \\
+SZ3 & $10^{-2}$ & 97.32 & 48.01 & 0.9537 & 0.3288 \\
+T-THRESH & $10^{-2}$ & 48.72 & 46.23 & 0.9581 & 0.6568 \\
+ZFP & $10^{-2}$ & 10.70 & 64.75 & 0.9996 & 2.9920 \\
+\midrule
+Cross-slice GP & $10^{-3}$ & 14.36 & 66.17 & 0.9997 & 2.2288 \\
+Global-slice GP & $10^{-3}$ & 13.62 & 66.08 & 0.9997 & 2.3487 \\
+QoZ HPEZ & $10^{-3}$ & 14.37 & 66.16 & 0.9997 & 2.2271 \\
+SZ3 & $10^{-3}$ & 15.11 & 65.18 & 0.9996 & 2.1174 \\
+T-THRESH & $10^{-3}$ & 8.33 & 59.04 & 0.9984 & 3.8414 \\
+ZFP & $10^{-3}$ & 5.53 & 81.95 & 1.0000 & 5.7872 \\
+\midrule
+Cross-slice GP & $10^{-4}$ & 6.07 & 84.84 & 1.0000 & 5.2742 \\
+Global-slice GP & $10^{-4}$ & 5.91 & 84.85 & 1.0000 & 5.4148 \\
+QoZ HPEZ & $10^{-4}$ & 6.07 & 84.83 & 1.0000 & 5.2718 \\
+SZ3 & $10^{-4}$ & 6.09 & 84.80 & 1.0000 & 5.2509 \\
+T-THRESH & $10^{-4}$ & 3.81 & 73.43 & 0.9999 & 8.4056 \\
+ZFP & $10^{-4}$ & 3.28 & 105.92 & 1.0000 & 9.7630 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Compression results for field QCLOUD at three relative error bounds.}
+\label{tab:qcloud}
+\small
+\begin{tabular}{l l r r r r}
+\toprule
+Method & $\varepsilon_r$ & CR & PSNR (dB) & SSIM & Bitrate \\
+\midrule
+Cross-slice GP & $10^{-2}$ & 12.16 & 133.26 & 1.0000 & 2.6311 \\
+Global-slice GP & $10^{-2}$ & 10.67 & 133.26 & 1.0000 & 2.9978 \\
+QoZ HPEZ & $10^{-2}$ & 136.36 & 58.14 & 0.9980 & 0.2347 \\
+SZ3 & $10^{-2}$ & 166.35 & 56.59 & 0.9949 & 0.1924 \\
+T-THRESH & $10^{-2}$ & 142.73 & 38.28 & 0.9471 & 0.2242 \\
+ZFP & $10^{-2}$ & 63.68 & 75.43 & 1.0000 & 0.5025 \\
+\midrule
+Cross-slice GP & $10^{-3}$ & 17.02 & 153.58 & 1.0000 & 1.8803 \\
+Global-slice GP & $10^{-3}$ & 13.07 & 153.59 & 1.0000 & 2.4484 \\
+QoZ HPEZ & $10^{-3}$ & 63.83 & 76.98 & 1.0000 & 0.5013 \\
+SZ3 & $10^{-3}$ & 79.48 & 76.01 & 0.9999 & 0.4026 \\
+T-THRESH & $10^{-3}$ & 38.30 & 48.23 & 0.9884 & 0.8355 \\
+ZFP & $10^{-3}$ & 43.96 & 93.09 & 1.0000 & 0.7280 \\
+\midrule
+Cross-slice GP & $10^{-4}$ & 20.74 & 155.61 & 1.0000 & 1.5427 \\
+Global-slice GP & $10^{-4}$ & 19.31 & 155.61 & 1.0000 & 1.6569 \\
+QoZ HPEZ & $10^{-4}$ & 33.00 & 97.32 & 1.0000 & 0.9698 \\
+SZ3 & $10^{-4}$ & 51.52 & 95.38 & 1.0000 & 0.6212 \\
+T-THRESH & $10^{-4}$ & 14.53 & 66.47 & 0.9998 & 2.2023 \\
+ZFP & $10^{-4}$ & 30.51 & 116.90 & 1.0000 & 1.0488 \\
+\bottomrule
+\end{tabular}
+\end{table}
+

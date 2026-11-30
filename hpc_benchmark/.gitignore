@@ -1,0 +1,20 @@
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.DS_Store
+
+# results and scratch
+results/
+*.cmp
+*.qoz
+*.sz3
+*.zfp
+*.tthresh
+*.f32
+*.npy
+errors.log
+
+# job output
+*.o[0-9]*
+*.e[0-9]*
