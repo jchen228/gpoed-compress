@@ -58,3 +58,4 @@ slides_*.pdf
 # above — these are the figures and deck that the study's write-ups cite.
 !hedm_ff_study/plots/*.png
 !hedm_ff_study/slides/*.tex
+!hedm_ff_study/paper_figs/*.png

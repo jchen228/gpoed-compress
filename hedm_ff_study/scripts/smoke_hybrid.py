@@ -109,11 +109,14 @@ def run_plain(data, eb_abs, tmpd):
     """QoZ dim convention: -3 nx ny nz, i.e. numpy shape reversed."""
     f_in, f_cmp, f_dec = (Path(tmpd) / n for n in ('p.f32', 'p.qoz', 'p.out'))
     data.tofile(f_in)
+    # QoZ wants -N with N = rank, fastest-varying dim first. Hardcoding -3
+    # silently breaks 2-D (slicewise) input: QoZ gets one dim too few.
     rdims = [str(d) for d in reversed(data.shape)]
+    dflag = f'-{data.ndim}'
 
     t0 = time.time()
     r = subprocess.run([str(QOZ_PLAIN), '-f', '-i', str(f_in), '-z', str(f_cmp),
-                        '-M', 'ABS', str(eb_abs), '-q', '4', '-3', *rdims],
+                        '-M', 'ABS', str(eb_abs), '-q', '4', dflag, *rdims],
                        capture_output=True)
     t_c = time.time() - t0
     if r.returncode != 0:
@@ -121,7 +124,7 @@ def run_plain(data, eb_abs, tmpd):
 
     t0 = time.time()
     r = subprocess.run([str(QOZ_PLAIN), '-f', '-z', str(f_cmp), '-o', str(f_dec),
-                        '-M', 'ABS', str(eb_abs), '-q', '4', '-3', *rdims],
+                        '-M', 'ABS', str(eb_abs), '-q', '4', dflag, *rdims],
                        capture_output=True)
     t_d = time.time() - t0
     if r.returncode != 0:

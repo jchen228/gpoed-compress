@@ -163,19 +163,34 @@ Ask **Sujata** which she means; they are very different targets:
 
 ## Summary
 
-| # | Item | Status |
-|---|---|---|
-| 1 | PSNR | ✅ |
-| 2 | Application-specific quality | ⛔ parameter file + Hemant/Dishant |
-| 3 | Fast decompression | ✅ profiled; bottleneck identified |
-| 4 | Chunking / overlap | ✅ **3.8× speedup** |
-| 5 | Occupancy | 🟡 strong indirect evidence |
-| 6 | Mixed precision | ❌ |
-| 7 | Heterogeneous SMs | ❌ |
-| 8 | CR vs bandwidth Pareto | ❌ data ready |
-| 9 | Rate–distortion | 🟡 PSNR axis done |
-| 10 | Upper bound | ❌ needs Sujata |
+| # | Item | Status | Where |
+|---|---|---|---|
+| 1 | PSNR | ✅ done | every run; `ALL_RESULTS.md` |
+| 2 | **Application-specific quality** | ⛔ **blocked** | needs 270 MPa param file + Hemant/Dishant |
+| 3 | Fast decompression | ✅ done | profiled + benchmarked (5 reps); `fig3`, `benchdec_auto.json` |
+| 4 | Chunking / overlap | ✅ **3.8×** | `fig5_scaling`; disk overlap ruled out (read = 1–1.8 % of wall) |
+| 5 | Occupancy | 🟡 strong indirect evidence | GPU NLL flat 0.44→1.72 ms over n=144→2000 ⇒ latency-bound. Not measured with `ncu` |
+| 6 | Mixed precision | ✅ **done — negative** | 0.84–1.11× (no gain); float32 Cholesky **NaN at n=4096** |
+| 7 | Heterogeneous SMs | ❌ not started | gated on 5 |
+| 8 | CR vs bandwidth Pareto | ✅ done | `fig4_pareto` — hybrid *dominates* on decompression at eb ≥ 8 |
+| 9 | Rate–distortion | 🟡 PSNR axis done | `fig1`; app-specific axis blocked on 2 |
+| 10 | Upper bound | ⛔ **reassigned** | Sujata owns the bounds computation |
 
-**Cheapest next steps:** #8 (no new runs needed) and #5 (one `ncu` run).
-**Highest value:** #2, which is the only item that answers the research
-question — and the only one that needs other people.
+### Items that emerged since, not on Robert's list
+
+| Item | Status | Note |
+|---|---|---|
+| Slicewise (2-D) compression | ✅ done | 28/28 bound respected; costs up to **6.4× CR**. `fig2`, `fig3_omega_value` |
+| Value of the ω axis | ✅ quantified | CR ratio volume/slicewise: ~1× tight → **7× loose** |
+| Miranda / Isabel parity | 🔄 running | job 13391: slicewise + timing splits for both |
+| **Multi-chunk statistics** | ❌ **not done** | every headline number is **n = 1**; plain CR spans **6×** across chunks |
+| SZ3 / ZFP baselines | ❌ not done | reviewers will expect them; `config.yaml` already references both |
+| `anchor_frac` sweep | ❌ not done | we fixed 0.10 throughout; repo defines f005…f100 |
+| 2-D `get_level1_grid` | ❌ not implemented | slicewise hybrid runs level-0 only, so its numbers are a floor |
+
+**Blocking the paper, in order:** multi-chunk statistics (removes the n = 1
+objection, half a day, harness exists) → SZ3/ZFP baselines → Isabel/Miranda
+parity (running) → `anchor_frac` sweep.
+
+**Blocking the science:** #2 — still the only item that answers the research
+question, and still the only one that needs other people.

@@ -211,38 +211,62 @@ def get_level1_grid(dims: tuple, max_step: int):
 _JAX_CACHE = {}
 
 
-def _jax_value_and_grad():
-    """Lazily build the jitted NLL value+grad. float64 is mandatory."""
-    if 'vg' in _JAX_CACHE:
-        return _JAX_CACHE['vg']
+def _jax_value_and_grad(ndim=3):
+    """Jitted NLL value+grad for the given coordinate rank. float64 required."""
+    key = f'vg{ndim}'
+    if key in _JAX_CACHE:
+        return _JAX_CACHE[key]
+    if 'make' in _JAX_CACHE:
+        _JAX_CACHE[key] = _JAX_CACHE['make'](ndim)
+        return _JAX_CACHE[key]
     import jax
     jax.config.update('jax_enable_x64', True)   # before any tracing
     import jax.numpy as jnp
 
-    def _nll(log_theta, c, v_n, n2pi):
-        # Mirrors _matern52 EXACTLY. coords are (z, y, x): column 0 is the
-        # slow axis scaled by ls_z; columns 1,2 are y,x scaled by ls_xy.
-        # Getting this ordering wrong silently fits a different kernel.
-        lx, lz, s2, jit = jnp.exp(log_theta)
-        lx = jnp.maximum(lx, 1e-10)
-        lz = jnp.maximum(lz, 1e-10)
-        dz = (c[:, 0:1] - c[None, :, 0].T.reshape(1, -1)) / lz
-        dy = (c[:, 1:2] - c[None, :, 1].T.reshape(1, -1)) / lx
-        dx = (c[:, 2:3] - c[None, :, 2].T.reshape(1, -1)) / lx
-        # +1e-30 keeps d(sqrt)/dx finite on the zero diagonal
-        r = jnp.sqrt(dz ** 2 + dy ** 2 + dx ** 2 + 1e-30)
-        s5r = jnp.sqrt(5.0) * r
-        K = s2 * (1.0 + s5r + 5.0 / 3.0 * r ** 2) * jnp.exp(-s5r)
-        K = K + (jit + 1e-6) * jnp.eye(c.shape[0])
-        L = jnp.linalg.cholesky(K)
-        alp = jax.scipy.linalg.cho_solve((L, True), v_n)
-        logdet = 2.0 * jnp.log(jnp.diag(L)).sum()
-        return 0.5 * (v_n @ alp + logdet + n2pi)
+    def _make(ndim):
+        """Build a rank-specific NLL. Mirrors _matern52 EXACTLY.
 
-    vg = jax.jit(jax.value_and_grad(_nll))
-    _JAX_CACHE['vg'] = vg
+        3-D coords are (z, y, x): column 0 is the slow axis scaled by ls_z,
+        columns 1,2 are y,x scaled by ls_xy. 2-D coords are (y, x), both
+        scaled by ls_xy, with ls_z unused — matching _matern52's ndim==2
+        branch.
+
+        This MUST be rank-aware. Indexing c[:, 2:3] on a 2-column array
+        returns an EMPTY slice rather than raising, so a 3-D-only kernel
+        silently fits a different model on 2-D input (observed: it returned
+        ls_xy == ls_z == 480.25 where numpy gave (14.34, 456.84)).
+        """
+        def _nll(log_theta, c, v_n, n2pi):
+            lx, lz, s2, jit = jnp.exp(log_theta)
+            lx = jnp.maximum(lx, 1e-10)
+            lz = jnp.maximum(lz, 1e-10)
+            if ndim == 1:
+                r = jnp.abs(c[:, 0:1] - c[None, :, 0].T.reshape(1, -1)) / lx
+                sq = r ** 2
+            elif ndim == 2:
+                dy = (c[:, 0:1] - c[None, :, 0].T.reshape(1, -1)) / lx
+                dx = (c[:, 1:2] - c[None, :, 1].T.reshape(1, -1)) / lx
+                sq = dy ** 2 + dx ** 2
+            else:
+                dz = (c[:, 0:1] - c[None, :, 0].T.reshape(1, -1)) / lz
+                dy = (c[:, 1:2] - c[None, :, 1].T.reshape(1, -1)) / lx
+                dx = (c[:, 2:3] - c[None, :, 2].T.reshape(1, -1)) / lx
+                sq = dz ** 2 + dy ** 2 + dx ** 2
+            # +1e-30 keeps d(sqrt)/dx finite on the zero diagonal
+            r = jnp.sqrt(sq + 1e-30)
+            s5r = jnp.sqrt(5.0) * r
+            K = s2 * (1.0 + s5r + 5.0 / 3.0 * r ** 2) * jnp.exp(-s5r)
+            K = K + (jit + 1e-6) * jnp.eye(c.shape[0])
+            L = jnp.linalg.cholesky(K)
+            alp = jax.scipy.linalg.cho_solve((L, True), v_n)
+            logdet = 2.0 * jnp.log(jnp.diag(L)).sum()
+            return 0.5 * (v_n @ alp + logdet + n2pi)
+        return jax.jit(jax.value_and_grad(_nll))
+
     _JAX_CACHE['jnp'] = jnp
-    return vg
+    _JAX_CACHE['make'] = _make
+    _JAX_CACHE[key] = _make(ndim)
+    return _JAX_CACHE[key]
 
 
 def _resolve_backend(backend):
@@ -288,7 +312,7 @@ def fit_gp_hps(coords: np.ndarray, values: np.ndarray,
     # ── objective: numpy (value only, scipy finite-differences the gradient)
     #    or jax (value + analytic gradient, so scipy gets jac=True) ─────────
     if backend == 'jax':
-        vg = _jax_value_and_grad()
+        vg = _jax_value_and_grad(c.shape[1])
         jnp = _JAX_CACHE['jnp']
         c_d = jnp.asarray(c)
         v_d = jnp.asarray(v_n)

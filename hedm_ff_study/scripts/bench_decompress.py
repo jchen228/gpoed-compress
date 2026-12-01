@@ -34,8 +34,9 @@ def bench_plain(data, eb_abs, tmpd, reps):
     f_in, f_cmp, f_dec = (Path(tmpd) / n for n in ('b.f32', 'b.qoz', 'b.out'))
     data.tofile(f_in)
     rdims = [str(d) for d in reversed(data.shape)]
+    dflag = f'-{data.ndim}'
     r = subprocess.run([str(sh.QOZ_PLAIN), '-f', '-i', str(f_in), '-z', str(f_cmp),
-                        '-M', 'ABS', str(eb_abs), '-q', '4', '-3', *rdims],
+                        '-M', 'ABS', str(eb_abs), '-q', '4', dflag, *rdims],
                        capture_output=True)
     if r.returncode != 0:
         return {'error': r.stderr.decode(errors='replace')[:300]}
@@ -46,7 +47,7 @@ def bench_plain(data, eb_abs, tmpd, reps):
         t0 = time.perf_counter()
         r = subprocess.run([str(sh.QOZ_PLAIN), '-f', '-z', str(f_cmp),
                             '-o', str(f_dec), '-M', 'ABS', str(eb_abs),
-                            '-q', '4', '-3', *rdims], capture_output=True)
+                            '-q', '4', dflag, *rdims], capture_output=True)
         dec = np.fromfile(f_dec, dtype=np.float32)
         ts.append(time.perf_counter() - t0)
         if r.returncode != 0:
