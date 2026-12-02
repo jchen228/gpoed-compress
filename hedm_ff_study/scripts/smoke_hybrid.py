@@ -92,9 +92,19 @@ def metrics(orig, dec, eb_abs, cmp_bytes):
     rng = float(orig.max() - orig.min())
     mse = float((err ** 2).mean())
     psnr = float('inf') if mse == 0 else 20 * np.log10(rng) - 10 * np.log10(mse)
+    n = orig.size
     return dict(
         cr=orig.nbytes / cmp_bytes,
+        # rate in bits per value -- the standard x-axis for rate-distortion.
+        # Input is float32, so rate = 32 / CR.
+        bit_rate=cmp_bytes * 8.0 / n,
         psnr=psnr,
+        mse=mse,
+        rmse=float(np.sqrt(mse)),
+        # normalised RMSE: RMSE / data_range, i.e. 10^(-PSNR/20). Comparable
+        # across datasets whose units and ranges differ.
+        nrmse=float(np.sqrt(mse) / rng) if rng > 0 else float('nan'),
+        data_range=rng,
         max_err=maxerr,
         eb_abs=eb_abs,
         # tiny slack for float32 round-off in the round trip

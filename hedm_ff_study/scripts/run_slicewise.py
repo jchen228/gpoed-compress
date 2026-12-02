@@ -59,12 +59,34 @@ def run_slicewise(data, eb_abs, meth, tmpd, af, ms, gl):
     tc = td = 0.0
     dec = np.empty_like(data)
     t0 = time.perf_counter()
+    n_const = n_degenerate = 0
     for i in range(nf):
         fr = np.ascontiguousarray(data[i])
         dr = float(fr.max() - fr.min())
+
+        # A CONSTANT slice carries one number. Feeding it to the GP is both
+        # wasteful and unsafe: fitting hyperparameters to N identical values
+        # collapses v_std, the normalisation degenerates and NaN propagates
+        # into the reconstruction. (Isabel CLOUD slice 0 is 100 % zeros and
+        # did exactly this -- one bad slice turned the whole stack's metrics
+        # into NaN.) Store the constant and move on.
         if dr <= 0:
-            dr = 1.0
-        if meth == 'plain':
+            n_const += 1
+            dec[i] = fr
+            tot_cmp += 4                      # one float32
+            continue
+
+        # Sparsity gate, mirroring the upstream harness (SPARSE_THRESH=0.5):
+        # if most of the field sits at the minimum there is nothing for the GP
+        # to model, and the fit is ill-conditioned. Fall back to plain.
+        use = meth
+        if meth == 'hybrid':
+            near_min = float((fr <= fr.min() + 1e-12 * max(dr, 1e-30)).mean())
+            if near_min > 0.50:
+                use = 'plain'
+                n_degenerate += 1
+
+        if use == 'plain':
             m = sh.run_plain(fr, eb_abs, tmpd)
         else:
             m = sh.run_hybrid(fr, eb_abs / dr, tmpd, af, ms, gl)
@@ -73,10 +95,18 @@ def run_slicewise(data, eb_abs, meth, tmpd, af, ms, gl):
         tot_cmp += m['cmp_bytes']
         tc += m['comp_time']; td += m['decomp_time']
         # reconstruct this frame for stack-level metrics
-        dec[i] = _redo(fr, eb_abs, dr, meth, tmpd, af, ms, gl)
+        d_i = _redo(fr, eb_abs, dr, use, tmpd, af, ms, gl)
+        # Catch a poisoned slice HERE, naming it, rather than letting one NaN
+        # silently turn every aggregate metric into NaN.
+        if not np.isfinite(d_i).all():
+            return {'error': f'frame {i}: reconstruction has '
+                             f'{int((~np.isfinite(d_i)).sum())} non-finite '
+                             f'voxels (dr={dr:.4g})'}
+        dec[i] = d_i
     wall = time.perf_counter() - t0
     out = metrics(data, dec, eb_abs, tot_cmp)
-    out.update(comp_time=tc, decomp_time=td, wall=wall, n_calls=nf)
+    out.update(comp_time=tc, decomp_time=td, wall=wall, n_calls=nf,
+               n_constant_slices=n_const, n_sparse_fallback=n_degenerate)
     return out
 
 

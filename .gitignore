@@ -59,3 +59,4 @@ slides_*.pdf
 !hedm_ff_study/plots/*.png
 !hedm_ff_study/slides/*.tex
 !hedm_ff_study/paper_figs/*.png
+!hedm_ff_study/results/*.npz

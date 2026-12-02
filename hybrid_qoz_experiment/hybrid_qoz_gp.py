@@ -269,6 +269,11 @@ def _jax_value_and_grad(ndim=3):
     return _JAX_CACHE[key]
 
 
+def _resolve_parallel_restarts():
+    """Thread the L-BFGS restarts? On by default; HYBRID_GP_SERIAL=1 disables."""
+    return os.environ.get('HYBRID_GP_SERIAL', '0') not in ('1', 'true', 'True')
+
+
 def _resolve_backend(backend):
     if backend is None:
         backend = os.environ.get('HYBRID_GP_BACKEND', 'numpy')
@@ -332,18 +337,42 @@ def fit_gp_hps(coords: np.ndarray, values: np.ndarray,
     ndim    = c.shape[1]
     lx0     = float(cr[-1]) / 4
     lz0     = float(cr[0])  / 4 if ndim >= 3 else lx0
-    best, best_t = np.inf, None
+
+    # Draw ALL restart starting points up front. They must come off the global
+    # RNG in a fixed order; if the restarts are threaded below, drawing inside
+    # the workers would interleave non-deterministically and the fit would stop
+    # being reproducible.
+    starts = []
     for _ in range(n_restarts):
-        s  = np.random.uniform(0.5, 2.0)
-        x0 = np.log([max(s*lx0, 1e-3), max(s*lz0, 1e-3), v_std**2, 1e-4])
+        s = np.random.uniform(0.5, 2.0)
+        starts.append(np.log([max(s * lx0, 1e-3), max(s * lz0, 1e-3),
+                              v_std ** 2, 1e-4]))
+
+    def _one(x0):
         try:
-            r = minimize(objective, x0, method='L-BFGS-B', jac=use_jac,
-                         bounds=[(-3, 15)]*4,
-                         options={'maxiter': 300, 'ftol': 1e-10})
-            if r.fun < best:
-                best, best_t = r.fun, r.x
-        except Exception:
-            pass
+            return minimize(objective, x0, method='L-BFGS-B', jac=use_jac,
+                            bounds=[(-3, 15)] * 4,
+                            options={'maxiter': 300, 'ftol': 1e-10})
+        except Exception:                                    # noqa: BLE001
+            return None
+
+    # The GPU kernels here are tiny -- at n<=2000 we measured 0.1-14 % of FP64
+    # peak, i.e. the fit is LATENCY-bound, not compute-bound. Running the
+    # independent restarts on separate threads lets their launches interleave
+    # and fill those gaps. JAX releases the GIL during device execution, so
+    # this is real overlap. Pointless for the numpy backend (BLAS is already
+    # pinned to 1 thread and the work is CPU-bound), so only do it for jax.
+    if backend == 'jax' and n_restarts > 1 and _resolve_parallel_restarts():
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=n_restarts) as ex:
+            results = list(ex.map(_one, starts))
+    else:
+        results = [_one(x0) for x0 in starts]
+
+    best, best_t = np.inf, None
+    for r in results:
+        if r is not None and r.fun < best:
+            best, best_t = r.fun, r.x
     if best_t is None:
         return lx0, lz0, v_std**2
     lx, lz, s2, _ = np.exp(best_t)
