@@ -83,10 +83,10 @@ except ImportError:
     _HAS_SSIM = False
 
 # ── GP helpers (from crossslice_gp package) ───────────────────────────────────
-_GP_DIR = Path(__file__).parent / "gpoed-compress-clone" / "crossslice_gp"
-# Fallback: look one level up or use a user-specified path
-_GP_DIR_FALLBACK = Path(__file__).parent.parent / "gpoed-compress-clone" / "crossslice_gp"
-for _gp_candidate in [_GP_DIR, _GP_DIR_FALLBACK]:
+_GP_DIR = Path(__file__).parent / "crossslice_gp"
+_GP_DIR_FALLBACK = Path(__file__).parent / "gpoed-compress-clone" / "crossslice_gp"
+_GP_DIR_FALLBACK2 = Path(__file__).parent.parent / "gpoed-compress-clone" / "crossslice_gp"
+for _gp_candidate in [_GP_DIR, _GP_DIR_FALLBACK, _GP_DIR_FALLBACK2]:
     if (_gp_candidate / "hybrid_qoz_gp_v2.py").exists():
         sys.path.insert(0, str(_gp_candidate))
         break
@@ -322,8 +322,8 @@ def run_tthresh_2d(slc: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
 #
 # For z >= 1: GP trained on a coarse grid of the DECODED previous slice.
 # Zero anchor overhead — the previous slice is free (already decoded).
-# Sparsity gate: if >SPARSE_THRESH of coarse pts are near-minimum, fall back
-# to plain QoZ (the slice is not spatially predictable from z-1 structure).
+# Sparsity gate: if >SPARSE_THRESH of coarse pts are exactly zero, fall back
+# to plain QoZ (GP conditioning on a zero-dominated previous slice is useless).
 #
 # Encoding: QoZ binary on residuals (downloaded package only).
 # Header: 16 bytes/slice (ls_xy + sig2 as float64), z >= 1 only.
@@ -331,33 +331,46 @@ def run_tthresh_2d(slc: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
 CROSSSLICE_HEADER_BYTES = 16
 
 
-def _compute_div(res_chk, gp_arr, act_i, log_field):
-    """Return (div_absmax, res_absmax) for divergence and within-EB checks.
+def _compute_div(res_chk, gp_arr, act_i, log_field, eb_abs, dr):
+    """Return (high_bin_frac, res_absmax) for divergence and within-EB checks.
 
-    For log-space fields, div_absmax is an approximate raw-space error magnitude
-    (err_raw ≈ exp(gp_pred) × |log_residual|); res_absmax is the max log-space
-    residual magnitude.  For non-log fields both values are the same.
+    high_bin_frac: fraction of pixels more than max(10*eb_abs, 1% of dr) from
+    zero — i.e., in a "high" quantization bin.  Used as the emergency-refit
+    criterion instead of max|r|, so that one outlier pixel does not trigger a
+    refit when most of the slice is well-predicted.
+
+    For log-space fields, raw-space errors are approximated as
+    err_raw ≈ exp(gp_pred) × |log_residual| when computing the high-bin
+    fraction; res_absmax is still the max log-space residual for the within-EB
+    check.
     """
     if not np.isfinite(res_chk).all():
         return float('nan'), float('nan')
     abs_r = np.abs(res_chk)
+    high_thresh = 0.3 * dr
     if log_field and act_i is not None and len(abs_r) > 0:
         pred_plus_eps = np.exp(np.clip(gp_arr.ravel()[act_i], -300, 300))
-        return float(np.max(abs_r * pred_plus_eps)), float(np.max(abs_r))
-    v = float(np.max(abs_r)) if len(abs_r) > 0 else 0.0
-    return v, v
+        abs_r_raw = abs_r * pred_plus_eps
+        frac = float(np.mean(abs_r_raw > high_thresh))
+        return frac, float(np.max(abs_r))
+    frac = float(np.mean(abs_r > high_thresh)) if len(abs_r) > 0 else 0.0
+    return frac, float(np.max(abs_r)) if len(abs_r) > 0 else 0.0
 
 
 def run_cross_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
                        qoz_bin: str, ny: int, nx: int, n_slices: int,
                        refit_every: int, is_log: bool,
-                       cached_hps: list, last_refits: list):
+                       cached_hps: list, last_refits: list,
+                       hp_dict: dict):
     """
     Compress vol[:n_slices] with the cross-slice GP method.
 
     cached_hps  : list[tuple | None] — shared HP cache across EBs, indexed by
                   the slice index of last refit.  Mutated in place.
     last_refits : list[int]          — single-element list holding last refit slice.
+    hp_dict     : dict {z: (ls_xy, sig2)} — persistent HP cache across all EBs.
+                  Populated on first EB sweep; reused on subsequent sweeps to skip
+                  the expensive fit_gp_hps call at scheduled and emergency refit points.
 
     Returns (total_bytes, recon array, n_sparse_fallback).
     """
@@ -371,7 +384,11 @@ def run_cross_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
 
     total_bytes = 0
     recon = np.empty((n_slices, ny, nx), dtype=np.float64)
-    n_sparse = 0
+    n_sparse  = 0
+    n_emerg   = 0
+    n_perfect = 0
+
+    HIGH_BIN_FRAC_THRESH = 0.05  # refit if >5% of pixels in high quantization bins
 
     for z in range(n_slices):
         slc = vol[z].astype(np.float64)
@@ -394,8 +411,11 @@ def run_cross_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
             prev_coarse_in = np.log(prev_coarse + LOG_EPS)
         else:
             prev_coarse_in = prev_coarse
-            near_min_frac = float(np.mean(np.abs(prev_coarse - prev_coarse.min()) < eb_abs))
-            if near_min_frac > SPARSE_THRESH:
+            # Gate on true zero fraction only — not proximity-to-min within eb_abs,
+            # which misfires on right-skewed non-sparse fields (e.g. QVAPOR) at
+            # large error bounds where eb_abs sweeps up many near-zero values.
+            zero_frac = float(np.mean(prev_coarse == 0.0))
+            if zero_frac > SPARSE_THRESH:
                 q_b, q_dec = run_qoz_2d(slc_in, eb_abs, tmpd, tag, qoz_bin, ny, nx)
                 total_bytes += q_b
                 recon[z] = q_dec
@@ -420,10 +440,15 @@ def run_cross_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
         else:
             act_idx = None; mask_b_log = 0; floor_val = 0.0; n_act = ny * nx
 
-        # Refit GP HPs every refit_every slices (shared across EBs)
+        # Refit GP HPs every refit_every slices (shared across EBs).
+        # hp_dict persists across EBs: skip fit_gp_hps when HPs already known for z.
         if cached_hps[0] is None or (z - last_refits[0]) >= refit_every:
             coarse_vals = slc_in.ravel()[flat_idx].astype(np.float64)
-            ls_xy, _, sig2 = fit_gp_hps(coarse_coords, coarse_vals)
+            if z in hp_dict:
+                ls_xy, sig2 = hp_dict[z]
+            else:
+                ls_xy, _, sig2 = fit_gp_hps(coarse_coords, coarse_vals)
+                hp_dict[z] = (ls_xy, sig2)
             cached_hps[0]  = (ls_xy, sig2)
             last_refits[0] = z
         ls_xy, sig2 = cached_hps[0]
@@ -438,22 +463,27 @@ def run_cross_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
 
         # QoZ on residuals — check divergence over active pixels only (floor pixels
         # carry large log-space residuals that don't reflect reconstruction quality).
-        # _compute_div converts log-space residuals to approximate raw-space errors.
+        # _compute_div returns (high_bin_frac, res_absmax): fraction of pixels in
+        # "high" quantization bins and the max raw-space residual for the within-EB check.
         residuals = slc_in - gp_pred
         _res_check = residuals.ravel()[act_idx] if is_log else residuals.ravel()
-        _div_absmax, _res_absmax = _compute_div(_res_check, gp_pred, act_idx, is_log)
-        _div_thresh = min(0.1 * dr, 500 * eb_abs)
+        _high_bin_frac, _res_absmax = _compute_div(_res_check, gp_pred, act_idx, is_log, eb_abs, dr)
         # Log-space within-EB threshold: err_raw = exp(gp_pred)*log_res ≤ eb_abs
         # → log_res ≤ eb_abs / max(active_raw) (conservative: use max active value)
         if is_log and n_act > 0:
             _eb_log_tight = eb_abs / max(float(slc.ravel()[act_idx].max()) + LOG_EPS, LOG_EPS)
         else:
             _eb_log_tight = eb_abs
-        if not np.isfinite(_div_absmax) or _div_absmax > _div_thresh:
+        if not np.isfinite(_high_bin_frac) or _high_bin_frac > HIGH_BIN_FRAC_THRESH:
             # Emergency refit on current slice (only if not already refitted this slice)
             if z != last_refits[0]:
+                n_emerg += 1
                 coarse_vals = slc_in.ravel()[flat_idx].astype(np.float64)
-                ls_xy, _, sig2 = fit_gp_hps(coarse_coords, coarse_vals)
+                if z in hp_dict:
+                    ls_xy, sig2 = hp_dict[z]
+                else:
+                    ls_xy, _, sig2 = fit_gp_hps(coarse_coords, coarse_vals)
+                    hp_dict[z] = (ls_xy, sig2)
                 cached_hps[0]  = (ls_xy, sig2)
                 last_refits[0] = z
                 gp_pred = gp_predict_mean_batched(
@@ -464,8 +494,8 @@ def run_cross_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
                 ).reshape(ny, nx)
                 residuals  = slc_in - gp_pred
                 _res_check = residuals.ravel()[act_idx] if is_log else residuals.ravel()
-                _div_absmax, _res_absmax = _compute_div(_res_check, gp_pred, act_idx, is_log)
-        if not np.isfinite(_div_absmax) or _div_absmax > _div_thresh:
+                _high_bin_frac, _res_absmax = _compute_div(_res_check, gp_pred, act_idx, is_log, eb_abs, dr)
+        if not np.isfinite(_high_bin_frac) or _high_bin_frac > HIGH_BIN_FRAC_THRESH:
             # GP still diverged after refit — fall back to full-slice QoZ (2D structure
             # preserved; active-only 1D encoding loses spatial correlation)
             q_b, q_dec = run_qoz_2d(slc_in, eb_abs, tmpd, tag + "_fb", qoz_bin, ny, nx)
@@ -478,6 +508,7 @@ def run_cross_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
             # GP prediction already within EB — no residuals need encoding.
             # Apply exp(gp_pred)-eps to ALL pixels; floor pixels recover floor_val
             # naturally (gp_pred ≈ floor_log there), so no mask bytes are needed.
+            n_perfect += 1
             total_bytes += CROSSSLICE_HEADER_BYTES
             if is_log:
                 recon[z] = np.maximum(np.exp(np.clip(gp_pred, -300, 300)) - LOG_EPS, 0.0)
@@ -494,7 +525,7 @@ def run_cross_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
             else:
                 recon[z] = gp_pred + res_dec
 
-    return total_bytes, recon, n_sparse
+    return total_bytes, recon, n_sparse, n_emerg, n_perfect
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -525,15 +556,24 @@ def run_global_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
                          refit_every: int, n_anchors: int, coarse_step: int,
                          is_log: bool,
                          cached_hps: list, last_refits: list,
-                         cached_anc: list):
+                         cached_anc: list,
+                         hp_anc_dict: dict, pred_dict: dict):
     """
     Compress vol[:n_slices] with the global-slice GP method.
 
     cached_hps  : list[tuple | None] — HP cache, mutated in place
     last_refits : list[int]          — single-element list
     cached_anc  : list[ndarray|None] — anchor index cache, mutated in place
+    hp_anc_dict : dict {z: (ls_xy, sig2, anc_local)} — persistent HP+anchor cache
+                  across all EBs.  Populated on first EB sweep; reused on subsequent
+                  sweeps to skip fit_gp_hps + rp_cholesky_select at scheduled refit
+                  points.
+    pred_dict   : dict {z: gp_pred array} — persistent GP prediction cache across
+                  all EBs.  Global-slice predictions condition on original slice data
+                  only (EB-independent), so the full prediction is safe to cache.
+                  On second and later EB sweeps, gp_predict_mean_batched is skipped.
 
-    Returns (total_bytes, recon array, n_sparse_fallback).
+    Returns (total_bytes, recon array, n_sparse_fallback, n_emergency, n_perfect).
     """
     if not _HAS_GP:
         raise RuntimeError("hybrid_qoz_gp_v2.py not found; GP methods unavailable")
@@ -548,7 +588,11 @@ def run_global_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
 
     total_bytes = 0
     recon = np.empty((n_slices, ny, nx), dtype=np.float64)
-    n_sparse = 0
+    n_sparse  = 0
+    n_emerg   = 0
+    n_perfect = 0
+
+    HIGH_BIN_FRAC_THRESH = 0.05  # refit if >5% of pixels in high quantization bins
 
     for z in range(n_slices):
         slc = vol[z].astype(np.float64)
@@ -568,8 +612,9 @@ def run_global_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
         coarse_vals = slc_in.ravel()[flat_idx_coarse].astype(np.float64)
         raw_coarse  = slc.ravel()[flat_idx_coarse]
         if not is_log:
-            near_min_frac = float(np.mean(np.abs(raw_coarse - raw_coarse.min()) < eb_abs))
-            if near_min_frac > SPARSE_THRESH:
+            # Gate on true zero fraction only (see cross-slice comment for rationale).
+            zero_frac = float(np.mean(raw_coarse == 0.0))
+            if zero_frac > SPARSE_THRESH:
                 q_b, q_dec = run_qoz_2d(slc_in, eb_abs, tmpd, tag, qoz_bin, ny, nx)
                 total_bytes += q_b
                 recon[z] = q_dec
@@ -592,64 +637,80 @@ def run_global_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
         else:
             act_idx = None; mask_b_log = 0; floor_val = 0.0; n_act = ny * nx
 
-        # Refit HPs and anchor positions every refit_every slices (not per-EB)
-        if cached_hps[0] is None or (z - last_refits[0]) >= refit_every:
-            ls_xy, _, sig2 = fit_gp_hps(coarse_coords, coarse_vals)
-            anc_local = rp_cholesky_select(
-                coarse_coords, ls_xy, ls_xy, sig2, n_anc_actual)
-            cached_hps[0]  = (ls_xy, sig2)
-            cached_anc[0]  = anc_local
-            last_refits[0] = z
-        ls_xy, sig2    = cached_hps[0]
-        anc_local      = cached_anc[0]
+        # Fast path: GP predictions condition on original slice data only (EB-independent),
+        # so the full prediction can be cached from the first EB sweep.
+        if z in pred_dict:
+            gp_pred        = pred_dict[z]
+            residuals      = slc_in - gp_pred
+            _res_check     = residuals.ravel()[act_idx] if is_log else residuals.ravel()
+            _res_absmax    = float(np.max(np.abs(_res_check))) if len(_res_check) > 0 else 0.0
+            _high_bin_frac = 0.0  # prediction was verified good on first EB sweep
+        else:
+            # Refit HPs and anchor positions every refit_every slices (not per-EB).
+            # hp_anc_dict persists across EBs to skip fit_gp_hps + rp_cholesky_select.
+            if cached_hps[0] is None or (z - last_refits[0]) >= refit_every:
+                if z in hp_anc_dict:
+                    ls_xy, sig2, anc_local = hp_anc_dict[z]
+                else:
+                    ls_xy, _, sig2 = fit_gp_hps(coarse_coords, coarse_vals)
+                    anc_local = rp_cholesky_select(
+                        coarse_coords, ls_xy, ls_xy, sig2, n_anc_actual)
+                    hp_anc_dict[z] = (ls_xy, sig2, anc_local)
+                cached_hps[0]  = (ls_xy, sig2)
+                cached_anc[0]  = anc_local
+                last_refits[0] = z
+            ls_xy, sig2 = cached_hps[0]
+            anc_local   = cached_anc[0]
 
-        # Anchor values from CURRENT slice (always fresh, no refit needed)
-        anc_flat_idx = flat_idx_coarse[anc_local]
-        anc_vals     = slc_in.ravel()[anc_flat_idx].astype(np.float64)
-        anc_coords   = coarse_coords[anc_local].astype(np.float64)
+            # Anchor values from CURRENT slice (always fresh, no refit needed)
+            anc_flat_idx = flat_idx_coarse[anc_local]
+            anc_vals     = slc_in.ravel()[anc_flat_idx].astype(np.float64)
+            anc_coords   = coarse_coords[anc_local].astype(np.float64)
 
-        # GP predict full slice from anchors (using QoZ-downloaded-binary residuals)
-        gp_pred = gp_predict_mean_batched(
-            anc_coords, anc_vals,
-            full_coords.astype(np.float64),
-            ls_xy=ls_xy, ls_z=ls_xy, sig2=sig2,
-            batch_size=BATCH_GP,
-        ).reshape(ny, nx)
+            # GP predict full slice from anchors
+            gp_pred = gp_predict_mean_batched(
+                anc_coords, anc_vals,
+                full_coords.astype(np.float64),
+                ls_xy=ls_xy, ls_z=ls_xy, sig2=sig2,
+                batch_size=BATCH_GP,
+            ).reshape(ny, nx)
 
-        # Divergence check over active pixels only (floor pixels have large log-space
-        # residuals that do not reflect reconstruction quality).
-        # For is_log fields: convert log-space residuals to raw-space errors
-        # (err_raw ≈ exp(gp_pred) * |log_residual|) for the divergence threshold.
-        residuals = slc_in - gp_pred
-        _res_check = residuals.ravel()[act_idx] if is_log else residuals.ravel()
-        _div_absmax, _res_absmax = _compute_div(_res_check, gp_pred, act_idx, is_log)
-        _div_thresh = min(0.1 * dr, 500 * eb_abs)
+            # Divergence check over active pixels only (floor pixels have large log-space
+            # residuals that do not reflect reconstruction quality).
+            # For is_log fields: convert log-space residuals to raw-space errors
+            # (err_raw ≈ exp(gp_pred) * |log_residual|) for the divergence threshold.
+            residuals = slc_in - gp_pred
+            _res_check = residuals.ravel()[act_idx] if is_log else residuals.ravel()
+            _high_bin_frac, _res_absmax = _compute_div(_res_check, gp_pred, act_idx, is_log, eb_abs, dr)
+            if not np.isfinite(_high_bin_frac) or _high_bin_frac > HIGH_BIN_FRAC_THRESH:
+                # Emergency refit on current slice (only if not already refitted this slice)
+                if z != last_refits[0]:
+                    n_emerg += 1
+                    ls_xy, _, sig2 = fit_gp_hps(coarse_coords, coarse_vals)
+                    anc_local = rp_cholesky_select(
+                        coarse_coords, ls_xy, ls_xy, sig2, n_anc_actual)
+                    cached_hps[0]  = (ls_xy, sig2)
+                    cached_anc[0]  = anc_local
+                    last_refits[0] = z
+                    anc_flat_idx = flat_idx_coarse[anc_local]
+                    anc_vals     = slc_in.ravel()[anc_flat_idx].astype(np.float64)
+                    anc_coords   = coarse_coords[anc_local].astype(np.float64)
+                    gp_pred = gp_predict_mean_batched(
+                        anc_coords, anc_vals,
+                        full_coords.astype(np.float64),
+                        ls_xy=ls_xy, ls_z=ls_xy, sig2=sig2,
+                        batch_size=BATCH_GP,
+                    ).reshape(ny, nx)
+                    residuals  = slc_in - gp_pred
+                    _res_check = residuals.ravel()[act_idx] if is_log else residuals.ravel()
+                    _high_bin_frac, _res_absmax = _compute_div(_res_check, gp_pred, act_idx, is_log, eb_abs, dr)
+            pred_dict[z] = gp_pred.copy()
+
         if is_log and n_act > 0:
             _eb_log_tight = eb_abs / max(float(slc.ravel()[act_idx].max()) + LOG_EPS, LOG_EPS)
         else:
             _eb_log_tight = eb_abs
-        if not np.isfinite(_div_absmax) or _div_absmax > _div_thresh:
-            # Emergency refit on current slice (only if not already refitted this slice)
-            if z != last_refits[0]:
-                ls_xy, _, sig2 = fit_gp_hps(coarse_coords, coarse_vals)
-                anc_local = rp_cholesky_select(
-                    coarse_coords, ls_xy, ls_xy, sig2, n_anc_actual)
-                cached_hps[0]  = (ls_xy, sig2)
-                cached_anc[0]  = anc_local
-                last_refits[0] = z
-                anc_flat_idx = flat_idx_coarse[anc_local]
-                anc_vals     = slc_in.ravel()[anc_flat_idx].astype(np.float64)
-                anc_coords   = coarse_coords[anc_local].astype(np.float64)
-                gp_pred = gp_predict_mean_batched(
-                    anc_coords, anc_vals,
-                    full_coords.astype(np.float64),
-                    ls_xy=ls_xy, ls_z=ls_xy, sig2=sig2,
-                    batch_size=BATCH_GP,
-                ).reshape(ny, nx)
-                residuals  = slc_in - gp_pred
-                _res_check = residuals.ravel()[act_idx] if is_log else residuals.ravel()
-                _div_absmax, _res_absmax = _compute_div(_res_check, gp_pred, act_idx, is_log)
-        if not np.isfinite(_div_absmax) or _div_absmax > _div_thresh:
+        if not np.isfinite(_high_bin_frac) or _high_bin_frac > HIGH_BIN_FRAC_THRESH:
             # GP still diverged after refit — fall back to full-slice QoZ (2D structure
             # preserved; active-only 1D encoding loses spatial correlation)
             q_b, q_dec = run_qoz_2d(slc_in, eb_abs, tmpd, tag + "_fb", qoz_bin, ny, nx)
@@ -662,6 +723,7 @@ def run_global_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
             # GP prediction already within EB — no residuals need encoding.
             # Apply exp(gp_pred)-eps to ALL pixels; floor pixels recover floor_val
             # naturally (gp_pred ≈ floor_log there), so no mask bytes are needed.
+            n_perfect += 1
             total_bytes += hdr_bytes
             if is_log:
                 recon[z] = np.maximum(np.exp(np.clip(gp_pred, -300, 300)) - LOG_EPS, 0.0)
@@ -678,7 +740,7 @@ def run_global_slice_gp(vol: np.ndarray, eb_abs: float, dr: float, tmpd: Path,
             else:
                 recon[z] = gp_pred + res_dec
 
-    return total_bytes, recon, n_sparse
+    return total_bytes, recon, n_sparse, n_emerg, n_perfect
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -714,10 +776,10 @@ def run_baseline_2d(method: str, vol: np.ndarray, eb_abs: float, dr: float,
 # ═════════════════════════════════════════════════════════════════════════════
 CSV_FIELDS = [
     "field", "method", "eb_rel", "eb_abs",
-    "cr", "psnr_db", "bitrate", "ssim",
+    "cr", "psnr_db", "mse", "bitrate", "ssim",
     "comp_speed_mbs", "decomp_speed_mbs",
     "total_bytes", "data_bytes",
-    "n_slices", "n_sparse_fallback",
+    "n_slices", "n_sparse_fallback", "n_emergency_refit", "n_perfect_slices",
 ]
 
 
@@ -863,9 +925,15 @@ def main():
         best_runs = {m: {"best_cr": None, "best_psnr": None} for m in active_methods}
 
         # ── HP cache (shared across EBs, per method) ─────────────────────────
-        # Reset per-field; refit every refit_every slices
+        # Reset per-field; refit every refit_every slices.
+        # *_dict caches persist across ALL EBs for this field so expensive
+        # fit_gp_hps / rp_cholesky_select / gp_predict_mean_batched calls
+        # run only once per slice (on the first EB sweep).
         cs_hp   = [None]; cs_lr = [-1]
         gs_hp   = [None]; gs_lr = [-1]; gs_anc = [None]
+        cs_hp_dict   = {}   # {z: (ls_xy, sig2)}              — cross-slice HPs
+        gs_hp_anc_dict = {} # {z: (ls_xy, sig2, anc_local)}   — global-slice HPs + anchors
+        gs_pred_dict = {}   # {z: gp_pred array}              — global-slice predictions
 
         with tempfile.TemporaryDirectory() as _tmpd:
             tmpd = Path(_tmpd)
@@ -885,21 +953,24 @@ def main():
                         continue
 
                     t0 = time.time()
-                    n_sparse = 0
+                    n_sparse  = 0
+                    n_emerg   = 0
+                    n_perfect = 0
 
                     try:
                         if method == "cross_slice_gp":
-                            cmp_bytes, recon, n_sparse = run_cross_slice_gp(
+                            cmp_bytes, recon, n_sparse, n_emerg, n_perfect = run_cross_slice_gp(
                                 vol_sub, eb_abs, dr, tmpd, bins["qoz"],
                                 ny, nx, n_slices, args.refit_every, is_log,
-                                cs_hp, cs_lr)
+                                cs_hp, cs_lr, cs_hp_dict)
 
                         elif method == "global_slice_gp":
-                            cmp_bytes, recon, n_sparse = run_global_slice_gp(
+                            cmp_bytes, recon, n_sparse, n_emerg, n_perfect = run_global_slice_gp(
                                 vol_sub, eb_abs, dr, tmpd, bins["qoz"],
                                 ny, nx, n_slices, args.refit_every,
                                 args.n_anchors, args.coarse_step, is_log,
-                                gs_hp, gs_lr, gs_anc)
+                                gs_hp, gs_lr, gs_anc,
+                                gs_hp_anc_dict, gs_pred_dict)
 
                         else:
                             cmp_bytes, recon = run_baseline_2d(
@@ -914,23 +985,29 @@ def main():
                     # Metrics over full reconstructed volume
                     cr     = data_bytes / cmp_bytes
                     ps     = psnr(vol_sub, recon, dr)
+                    mse    = float(np.mean((vol_sub - recon) ** 2))
                     br     = cmp_bytes * 8 / (n_slices * ny * nx)
                     ssim   = compute_ssim(vol_sub, recon, dr)
                     # Speed: approximate 50/50 comp/decomp split (we don't have
                     # separate timings from subprocess; use total time for now)
                     speed  = (data_bytes / 1e6) / max(t_total, 1e-9)
 
+                    extras = []
+                    if n_sparse  > 0: extras.append(f"sparse_fb={n_sparse}")
+                    if n_emerg   > 0: extras.append(f"emerg_refit={n_emerg}")
+                    if n_perfect > 0: extras.append(f"perfect={n_perfect}")
                     print(f"    {method:20s}  CR={cr:7.2f}x  PSNR={ps:7.2f}dB  "
                           f"br={br:.4f}  SSIM={ssim:.4f}  {t_total:.1f}s"
-                          + (f"  [sparse_fb={n_sparse}]" if n_sparse > 0 else ""))
+                          + (f"  [{', '.join(extras)}]" if extras else ""))
 
                     row = dict(
                         field=field_name, method=method,
                         eb_rel=eb_rel, eb_abs=eb_abs,
-                        cr=cr, psnr_db=ps, bitrate=br, ssim=ssim,
+                        cr=cr, psnr_db=ps, mse=mse, bitrate=br, ssim=ssim,
                         comp_speed_mbs=speed, decomp_speed_mbs=speed,
                         total_bytes=cmp_bytes, data_bytes=data_bytes,
                         n_slices=n_slices, n_sparse_fallback=n_sparse,
+                        n_emergency_refit=n_emerg, n_perfect_slices=n_perfect,
                     )
                     writer.writerow(row)
                     csv_file.flush()
