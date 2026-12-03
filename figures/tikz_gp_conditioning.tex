@@ -1,0 +1,96 @@
+\documentclass[tikz, border=8pt]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, backgrounds, patterns}
+
+\begin{document}
+\begin{tikzpicture}[x=1cm, y=1cm]
+
+%% ─────────────────────────────────────────────────────────────
+%% SHARED STYLE
+%% ─────────────────────────────────────────────────────────────
+\tikzset{
+  domainbox/.style={draw=black!60, fill=blue!5, thick},
+  ugrid/.style={circle, fill=blue!70, draw=white, line width=0.4pt,
+                inner sep=0pt, minimum size=5pt},
+  rpcpt/.style={circle, fill=red!65, draw=white, line width=0.4pt,
+                inner sep=0pt, minimum size=5pt},
+  panellab/.style={font=\small\bfseries, align=center}
+}
+
+%% ─────────────────────────────────────────────────────────────
+%% LEFT PANEL: Uniform Grid
+%% ─────────────────────────────────────────────────────────────
+
+%% domain rectangle  (5 × 3 cm)
+\draw[domainbox] (0, 0) rectangle (5, 3);
+
+%% 6×5 uniform grid: x-step=0.833 (margin=0.417), y-step=0.6 (margin=0.3)
+\foreach \xi in {0.42, 1.25, 2.08, 2.92, 3.75, 4.58} {
+  \foreach \yj in {0.30, 0.90, 1.50, 2.10, 2.70} {
+    \node[ugrid] at (\xi, \yj) {};
+  }
+}
+
+%% labels
+\node[panellab] at (2.5, 3.45) {(a) Uniform Grid};
+
+%% ─────────────────────────────────────────────────────────────
+%% RIGHT PANEL: RPCholesky-Selected Grid
+%% ─────────────────────────────────────────────────────────────
+
+\def\ox{6.5}  % x-offset for right panel
+
+\draw[domainbox] (\ox, 0) rectangle (\ox+5, 3);
+
+%% Schematic RPCholesky pattern:
+%% Points are denser in the high-variation region (top-left corner here)
+%% and sparser in the smooth region (bottom-right).
+
+%% dense region (top-left): manually placed
+\node[rpcpt] at (\ox+0.35, 2.60) {};
+\node[rpcpt] at (\ox+0.80, 2.70) {};
+\node[rpcpt] at (\ox+0.55, 2.28) {};
+\node[rpcpt] at (\ox+1.15, 2.52) {};
+\node[rpcpt] at (\ox+0.32, 2.00) {};
+\node[rpcpt] at (\ox+0.82, 2.10) {};
+\node[rpcpt] at (\ox+1.35, 2.72) {};
+\node[rpcpt] at (\ox+1.65, 2.48) {};
+\node[rpcpt] at (\ox+0.38, 1.55) {};
+\node[rpcpt] at (\ox+1.08, 1.82) {};
+\node[rpcpt] at (\ox+1.58, 2.08) {};
+\node[rpcpt] at (\ox+1.90, 2.62) {};
+
+%% transition zone (middle)
+\node[rpcpt] at (\ox+2.20, 2.30) {};
+\node[rpcpt] at (\ox+2.60, 2.60) {};
+\node[rpcpt] at (\ox+1.40, 1.35) {};
+\node[rpcpt] at (\ox+2.10, 1.60) {};
+\node[rpcpt] at (\ox+2.70, 1.90) {};
+\node[rpcpt] at (\ox+0.70, 1.10) {};
+\node[rpcpt] at (\ox+1.80, 1.10) {};
+\node[rpcpt] at (\ox+2.90, 1.35) {};
+
+%% sparse region (smooth, bottom-right)
+\node[rpcpt] at (\ox+3.40, 0.50) {};
+\node[rpcpt] at (\ox+4.20, 0.60) {};
+\node[rpcpt] at (\ox+3.80, 1.30) {};
+\node[rpcpt] at (\ox+4.55, 1.10) {};
+\node[rpcpt] at (\ox+3.20, 1.80) {};
+\node[rpcpt] at (\ox+4.10, 1.95) {};
+\node[rpcpt] at (\ox+4.70, 2.40) {};
+\node[rpcpt] at (\ox+3.60, 2.55) {};
+\node[rpcpt] at (\ox+0.50, 0.42) {};
+\node[rpcpt] at (\ox+1.60, 0.38) {};
+\node[rpcpt] at (\ox+2.80, 0.55) {};
+\node[rpcpt] at (\ox+4.40, 0.28) {};
+
+%% labels
+\node[panellab] at (\ox+2.5, 3.45) {(b) RPCholesky-Selected Grid};
+
+%% dashed annotation for dense region
+\draw[dashed, black!40, rounded corners=4pt]
+  (\ox+0.1, 1.3) rectangle (\ox+2.1, 2.9);
+
+
+\end{tikzpicture}
+\end{document}

@@ -55,7 +55,7 @@ Usage
       [--n-slices   10]
 """
 
-import sys, os, time, math, argparse, subprocess, tempfile, csv, struct
+import sys, os, math, argparse, subprocess, tempfile, csv, struct
 import numpy as np
 from pathlib import Path
 
@@ -157,6 +157,8 @@ def parse_args():
                    help="Limit to first N slices per field (testing only)")
     p.add_argument("--resume",      action="store_true",
                    help="Skip (field, method, eb) rows already in the CSV and append new results")
+    p.add_argument("--z-axis",      type=int, default=None,
+                   help="Force z-axis (0/1/2); auto-detected if not specified")
     return p.parse_args()
 
 
@@ -777,7 +779,6 @@ def run_baseline_2d(method: str, vol: np.ndarray, eb_abs: float, dr: float,
 CSV_FIELDS = [
     "field", "method", "eb_rel", "eb_abs",
     "cr", "psnr_db", "mse", "bitrate", "ssim",
-    "comp_speed_mbs", "decomp_speed_mbs",
     "total_bytes", "data_bytes",
     "n_slices", "n_sparse_fallback", "n_emergency_refit", "n_perfect_slices",
 ]
@@ -887,7 +888,7 @@ def main():
         # read the whole file just to check min/max.
         is_log = field_name in log_fields
         print(f"  log-transform: {'YES' if is_log else 'no'}")
-        z_axis  = detect_z_axis(raw, n_probe=10)
+        z_axis  = args.z_axis if args.z_axis is not None else detect_z_axis(raw, n_probe=10)
         vol     = reorder_to_z_first(raw, z_axis)   # memmap view, no copy
         nz, ny, nx = vol.shape
         n_slices = nz if args.n_slices is None else min(args.n_slices, nz)
@@ -952,7 +953,6 @@ def main():
                         print(f"    {method:20s}  [skip: already in CSV]")
                         continue
 
-                    t0 = time.time()
                     n_sparse  = 0
                     n_emerg   = 0
                     n_perfect = 0
@@ -980,31 +980,25 @@ def main():
                         log_error(field_name, method, eb_rel, str(exc))
                         continue
 
-                    t_total = time.time() - t0
-
                     # Metrics over full reconstructed volume
                     cr     = data_bytes / cmp_bytes
                     ps     = psnr(vol_sub, recon, dr)
                     mse    = float(np.mean((vol_sub - recon) ** 2))
                     br     = cmp_bytes * 8 / (n_slices * ny * nx)
                     ssim   = compute_ssim(vol_sub, recon, dr)
-                    # Speed: approximate 50/50 comp/decomp split (we don't have
-                    # separate timings from subprocess; use total time for now)
-                    speed  = (data_bytes / 1e6) / max(t_total, 1e-9)
 
                     extras = []
                     if n_sparse  > 0: extras.append(f"sparse_fb={n_sparse}")
                     if n_emerg   > 0: extras.append(f"emerg_refit={n_emerg}")
                     if n_perfect > 0: extras.append(f"perfect={n_perfect}")
                     print(f"    {method:20s}  CR={cr:7.2f}x  PSNR={ps:7.2f}dB  "
-                          f"br={br:.4f}  SSIM={ssim:.4f}  {t_total:.1f}s"
+                          f"br={br:.4f}  SSIM={ssim:.4f}"
                           + (f"  [{', '.join(extras)}]" if extras else ""))
 
                     row = dict(
                         field=field_name, method=method,
                         eb_rel=eb_rel, eb_abs=eb_abs,
                         cr=cr, psnr_db=ps, mse=mse, bitrate=br, ssim=ssim,
-                        comp_speed_mbs=speed, decomp_speed_mbs=speed,
                         total_bytes=cmp_bytes, data_bytes=data_bytes,
                         n_slices=n_slices, n_sparse_fallback=n_sparse,
                         n_emergency_refit=n_emerg, n_perfect_slices=n_perfect,
